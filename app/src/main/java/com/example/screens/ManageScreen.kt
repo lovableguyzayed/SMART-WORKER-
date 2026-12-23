@@ -82,15 +82,64 @@ fun ManageScreen(
     vm: SettingsViewModel,
     onBack: () -> Unit,
 ) {
-    var tab by remember { mutableIntStateOf(0) }
-    // Same six sections as the web app's settings screen.
-    val tabs = listOf("Sites", "Projects", "Tasks", "Departments", "Company", "Users")
-
     val sites by vm.sites.collectAsStateLifecycle()
     val projects by vm.projects.collectAsStateLifecycle()
     val tasks by vm.tasks.collectAsStateLifecycle()
     val departments by vm.departments.collectAsStateLifecycle()
     val message by vm.message.collectAsStateLifecycle()
+
+    ManageContent(
+        sites = sites,
+        projects = projects,
+        tasks = tasks,
+        departments = departments,
+        message = message,
+        onBack = onBack,
+        onSaveSite = vm::saveSite,
+        onArchiveSite = vm::archiveSite,
+        onDeleteSite = vm::deleteSite,
+        onSaveProject = vm::saveProject,
+        onArchiveProject = vm::archiveProject,
+        onDeleteProject = vm::deleteProject,
+        onSaveTask = vm::saveTask,
+        onDeleteTask = vm::deleteTask,
+        onSaveDepartment = vm::saveDepartment,
+        onDeleteDepartment = vm::deleteDepartment,
+        onDismissMessage = vm::clearMessage,
+        // The Company and Users tabs host the same editors the web settings
+        // page embeds inline, so they arrive as slots rather than state.
+        companyTab = { CompanySettingsScreen(vm, onBack = {}, embedded = true) },
+        usersTab = { AttendanceUsersScreen(vm, onBack = {}, embedded = true) },
+    )
+}
+
+/** Presentation half — state in, callbacks out, so it renders from fixtures. */
+@Composable
+internal fun ManageContent(
+    sites: List<Site>,
+    projects: List<Project>,
+    tasks: List<WorkTask>,
+    departments: List<Department>,
+    message: String?,
+    onBack: () -> Unit,
+    onSaveSite: (Site) -> Unit,
+    onArchiveSite: (Long) -> Unit,
+    onDeleteSite: (Long) -> Unit,
+    onSaveProject: (Project) -> Unit,
+    onArchiveProject: (Long) -> Unit,
+    onDeleteProject: (Long) -> Unit,
+    onSaveTask: (WorkTask) -> Unit,
+    onDeleteTask: (WorkTask) -> Unit,
+    onSaveDepartment: (Department) -> Unit,
+    onDeleteDepartment: (Department) -> Unit,
+    onDismissMessage: () -> Unit,
+    companyTab: @Composable () -> Unit,
+    usersTab: @Composable () -> Unit,
+    initialTab: Int = 0,
+) {
+    var tab by remember { mutableIntStateOf(initialTab) }
+    // Same six sections as the web app's settings screen.
+    val tabs = listOf("Sites", "Projects", "Tasks", "Departments", "Company", "Users")
 
     var editSite by remember { mutableStateOf<Site?>(null) }
     var editProject by remember { mutableStateOf<Project?>(null) }
@@ -158,8 +207,8 @@ fun ManageScreen(
                     subtitle = { listOf(it.address, it.contactPerson).filter(String::isNotBlank).joinToString(" • ") },
                     status = { it.status },
                     onEdit = { editSite = it },
-                    onArchive = { vm.archiveSite(it.id) },
-                    onDelete = { vm.deleteSite(it.id) },
+                    onArchive = { onArchiveSite(it.id) },
+                    onDelete = { onDeleteSite(it.id) },
                 )
                 1 -> EntityList(
                     items = projects,
@@ -177,8 +226,8 @@ fun ManageScreen(
                     },
                     status = { it.status },
                     onEdit = { editProject = it },
-                    onArchive = { vm.archiveProject(it.id) },
-                    onDelete = { vm.deleteProject(it.id) },
+                    onArchive = { onArchiveProject(it.id) },
+                    onDelete = { onDeleteProject(it.id) },
                 )
                 2 -> EntityList(
                     items = tasks,
@@ -188,8 +237,8 @@ fun ManageScreen(
                     subtitle = { it.category },
                     status = { it.status },
                     onEdit = { editTask = it },
-                    onArchive = { vm.saveTask(it.copy(status = if (it.status == "archived") "active" else "archived")) },
-                    onDelete = { vm.deleteTask(it) },
+                    onArchive = { onSaveTask(it.copy(status = if (it.status == "archived") "active" else "archived")) },
+                    onDelete = { onDeleteTask(it) },
                 )
                 3 -> EntityList(
                     items = departments,
@@ -199,13 +248,11 @@ fun ManageScreen(
                     subtitle = { "" },
                     status = { it.status },
                     onEdit = { editDept = it },
-                    onArchive = { vm.saveDepartment(it.copy(status = if (it.status == "archived") "active" else "archived")) },
-                    onDelete = { vm.deleteDepartment(it) },
+                    onArchive = { onSaveDepartment(it.copy(status = if (it.status == "archived") "active" else "archived")) },
+                    onDelete = { onDeleteDepartment(it) },
                 )
-                // Company and Users are the same editors the web settings page
-                // embeds inline — hosted here without their own top bar.
-                4 -> CompanySettingsScreen(vm, onBack = {}, embedded = true)
-                5 -> AttendanceUsersScreen(vm, onBack = {}, embedded = true)
+                4 -> companyTab()
+                5 -> usersTab()
             }
         }
     }
@@ -215,7 +262,7 @@ fun ManageScreen(
         SiteDialog(
             existing = editSite,
             onDismiss = { showAdd = false; editSite = null },
-            onSave = { vm.saveSite(it); showAdd = false; editSite = null },
+            onSave = { onSaveSite(it); showAdd = false; editSite = null },
         )
     }
     if ((showAdd && tab == 1) || editProject != null) {
@@ -223,7 +270,7 @@ fun ManageScreen(
             existing = editProject,
             sites = sites.filter { it.status == "active" },
             onDismiss = { showAdd = false; editProject = null },
-            onSave = { vm.saveProject(it); showAdd = false; editProject = null },
+            onSave = { onSaveProject(it); showAdd = false; editProject = null },
         )
     }
     if ((showAdd && tab == 2) || editTask != null) {
@@ -231,23 +278,23 @@ fun ManageScreen(
             existing = editTask,
             projects = projects.filter { it.status != "archived" },
             onDismiss = { showAdd = false; editTask = null },
-            onSave = { vm.saveTask(it); showAdd = false; editTask = null },
+            onSave = { onSaveTask(it); showAdd = false; editTask = null },
         )
     }
     if ((showAdd && tab == 3) || editDept != null) {
         DepartmentDialog(
             existing = editDept,
             onDismiss = { showAdd = false; editDept = null },
-            onSave = { vm.saveDepartment(it); showAdd = false; editDept = null },
+            onSave = { onSaveDepartment(it); showAdd = false; editDept = null },
         )
     }
 
-    // Tabs 4/5 host screens that surface `vm.message` themselves — don't double up.
+    // Tabs 4/5 host screens that surface the same message themselves — don't double up.
     if (tab <= 3) {
         message?.let { msg ->
             AlertDialog(
-                onDismissRequest = vm::clearMessage,
-                confirmButton = { TextButton(onClick = vm::clearMessage) { Text("OK") } },
+                onDismissRequest = onDismissMessage,
+                confirmButton = { TextButton(onClick = onDismissMessage) { Text("OK") } },
                 text = { Text(msg) },
             )
         }

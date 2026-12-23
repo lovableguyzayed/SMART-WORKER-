@@ -35,6 +35,7 @@ import com.example.screens.AttendanceContent
 import com.example.screens.CompanySettingsContent
 import com.example.screens.DashboardContent
 import com.example.screens.LoginContent
+import com.example.screens.ManageContent
 import com.example.screens.NotificationsContent
 import com.example.screens.PayrollContent
 import com.example.screens.PayrollUiState
@@ -377,7 +378,55 @@ class UiScreenshotTest {
     }
 
     @Test
-    fun designSystem() = shot("10-design-system") {
+    fun settingsSites() = shot("10-settings-sites") {
+        ManageContent(
+            sites = listOf(
+                Site(1, "Andheri Tower B", "MIDC, Andheri East", "Ramesh Kumar", "9876543100"),
+                Site(2, "Powai Residency", "Hiranandani Gardens, Powai", "Sunita Rao", "9876543101"),
+                Site(3, "Thane Warehouse", "Wagle Estate, Thane West", "Imran Shaikh", "9876543102"),
+                Site(4, "Vashi Site A", "Sector 17, Vashi", "", "", status = "archived"),
+            ),
+            projects = emptyList(),
+            tasks = emptyList(),
+            departments = emptyList(),
+            message = null,
+            onBack = {},
+            onSaveSite = {}, onArchiveSite = {}, onDeleteSite = {},
+            onSaveProject = {}, onArchiveProject = {}, onDeleteProject = {},
+            onSaveTask = {}, onDeleteTask = {},
+            onSaveDepartment = {}, onDeleteDepartment = {},
+            onDismissMessage = {},
+            companyTab = {},
+            usersTab = {},
+        )
+    }
+
+    @Test
+    fun settingsProjects() = shot("11-settings-projects") {
+        ManageContent(
+            sites = emptyList(),
+            projects = listOf(
+                Project(1, "Phase 2 Structure", siteId = 1, deadline = LocalDate.of(2027, 3, 31), penaltyType = "fixed", penaltyValue = 2500.0),
+                Project(2, "Interior Fit-out", siteId = 2, deadline = LocalDate.of(2027, 1, 15), penaltyType = "percent", penaltyValue = 5.0),
+                Project(3, "Site Clearance", siteId = 3, status = "completed"),
+            ),
+            tasks = emptyList(),
+            departments = emptyList(),
+            message = null,
+            onBack = {},
+            onSaveSite = {}, onArchiveSite = {}, onDeleteSite = {},
+            onSaveProject = {}, onArchiveProject = {}, onDeleteProject = {},
+            onSaveTask = {}, onDeleteTask = {},
+            onSaveDepartment = {}, onDeleteDepartment = {},
+            onDismissMessage = {},
+            companyTab = {},
+            usersTab = {},
+            initialTab = 1,
+        )
+    }
+
+    @Test
+    fun designSystem() = shot("12-design-system") {
         Column(
             Modifier.fillMaxSize().background(Ink).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
