@@ -93,6 +93,7 @@ fun HomeScreen(
     val container = LocalAppContainer.current
     val state by vm.state.collectAsStateLifecycle()
     val upcomingClosures by vm.upcomingClosures.collectAsStateLifecycle()
+    val missingCheckouts by vm.missingCheckouts.collectAsStateLifecycle()
     val company by container.catalogRepository.company.collectAsStateWithLifecycle(initialValue = null)
     val unread by container.catalogRepository.unreadCount.collectAsStateWithLifecycle(initialValue = 0)
 
@@ -103,6 +104,7 @@ fun HomeScreen(
         companyLogo = company?.logo,
         unread = unread,
         user = user,
+        missingCheckouts = missingCheckouts,
         onOpenNotifications = onOpenNotifications,
         onQuickAction = onQuickAction,
     )
@@ -120,6 +122,7 @@ internal fun DashboardContent(
     companyLogo: String?,
     unread: Int,
     user: User,
+    missingCheckouts: Int = 0,
     onOpenNotifications: () -> Unit,
     onQuickAction: (String) -> Unit,
 ) {
@@ -153,6 +156,28 @@ internal fun DashboardContent(
                     },
                     onClick = { onQuickAction("attendance") },
                 )
+            }
+
+            if (missingCheckouts > 0) {
+                item {
+                    Box(Modifier.padding(horizontal = 16.dp)) {
+                        SwCard(Modifier.fillMaxWidth(), container = Sun, onClick = { onQuickAction("missing_checkout") }) {
+                            Row(Modifier.fillMaxWidth().padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("Gaya baaki: $missingCheckouts", style = SwType.Title, color = OnBright)
+                                    Text(
+                                        "No leaving time on past days, so pay may be wrong",
+                                        style = SwType.Caption, color = OnBright,
+                                    )
+                                }
+                                Icon(
+                                    Icons.AutoMirrored.Filled.ArrowForward, null,
+                                    tint = OnBright, modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
+                    }
+                }
             }
 
             // ── Supporting stats ──

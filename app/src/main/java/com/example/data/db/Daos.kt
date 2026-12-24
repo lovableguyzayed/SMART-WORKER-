@@ -65,6 +65,9 @@ interface WorkerDao {
     @Query("SELECT * FROM workers WHERE status = 'active' ORDER BY fullName")
     suspend fun activeOnce(): List<Worker>
 
+    @Query("SELECT * FROM workers ORDER BY fullName")
+    suspend fun allOnce(): List<Worker>
+
     @Query("SELECT * FROM workers WHERE id = :id")
     fun byIdFlow(id: Long): Flow<Worker?>
 
@@ -113,6 +116,19 @@ interface AttendanceDao {
     @Query("SELECT * FROM attendance_records WHERE date BETWEEN :start AND :end")
     suspend fun betweenDates(start: LocalDate, end: LocalDate): List<AttendanceRecord>
 
+    /** Came on a past day but no leaving time was recorded. */
+    @Query(
+        "SELECT * FROM attendance_records WHERE date < :before AND status IN ('present', 'late') " +
+            "AND checkInTime IS NOT NULL AND checkOutTime IS NULL ORDER BY date DESC",
+    )
+    fun openBefore(before: LocalDate): Flow<List<AttendanceRecord>>
+
+    @Query(
+        "SELECT * FROM attendance_records WHERE workerId = :workerId AND status IN ('present', 'late', 'leave') " +
+            "ORDER BY date DESC LIMIT 1",
+    )
+    suspend fun lastEmployedRecord(workerId: Long): AttendanceRecord?
+
     @Query("SELECT COUNT(*) FROM attendance_records WHERE workerId = :workerId AND status = 'leave' AND date < :before")
     suspend fun leaveDaysBefore(workerId: Long, before: LocalDate): Int
 
@@ -133,6 +149,9 @@ interface AttendanceDao {
 interface PayrollDao {
     @Query("SELECT * FROM payroll_records WHERE month = :month AND year = :year")
     fun forMonth(month: Int, year: Int): Flow<List<PayrollRecord>>
+
+    @Query("SELECT * FROM payroll_records WHERE month = :month AND year = :year")
+    suspend fun forMonthOnce(month: Int, year: Int): List<PayrollRecord>
 
     @Query("SELECT * FROM payroll_records WHERE workerId = :workerId AND month = :month AND year = :year LIMIT 1")
     suspend fun find(workerId: Long, month: Int, year: Int): PayrollRecord?
@@ -172,6 +191,9 @@ data class PayrollBatch(
 interface TransactionDao {
     @Query("SELECT * FROM worker_transactions WHERE date BETWEEN :start AND :end ORDER BY date DESC, id DESC")
     fun betweenDates(start: LocalDate, end: LocalDate): Flow<List<WorkerTransaction>>
+
+    @Query("SELECT * FROM worker_transactions WHERE status = 'active' AND date BETWEEN :start AND :end ORDER BY date")
+    suspend fun activeBetween(start: LocalDate, end: LocalDate): List<WorkerTransaction>
 
     @Query("SELECT * FROM worker_transactions WHERE workerId = :workerId AND status = 'active' AND date BETWEEN :start AND :end ORDER BY date")
     suspend fun activeForWorkerBetween(workerId: Long, start: LocalDate, end: LocalDate): List<WorkerTransaction>

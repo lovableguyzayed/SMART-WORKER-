@@ -328,23 +328,27 @@ object PayslipPdfExporter {
         run {
             data class Line(val label: String, val value: String, val bold: Boolean = false, val muted: String? = null)
             val lines = buildList {
-                when (pay.payType) {
-                    "monthly" -> add(Line("Monthly Salary", money(w.monthlySalary ?: 0.0)))
-                    "daily" -> add(Line("Daily Rate × ${pay.paidDays} paid days", money(w.dailyRate ?: 0.0)))
-                    "hourly" -> add(Line("Hourly Rate", money(w.hourlyRate ?: 0.0)))
-                    else -> add(Line("Project Rate", money(w.projectRate ?: 0.0)))
+                // The items of a locked month follow today's data and would not add up to what was paid.
+                if (pay.locked == null) {
+                    when (pay.payType) {
+                        "monthly" -> add(Line("Monthly Salary", money(w.monthlySalary ?: 0.0)))
+                        "daily" -> add(Line("Daily Rate × ${pay.paidDays} paid days", money(w.dailyRate ?: 0.0)))
+                        "hourly" -> add(Line("Hourly Rate", money(w.hourlyRate ?: 0.0)))
+                        else -> add(Line("Project Rate", money(w.projectRate ?: 0.0)))
+                    }
+                    if (pay.leaveDays > 0 || pay.extraLeaveDays > 0) {
+                        add(Line("Leave Days", pay.leaveDays.toString(), muted = "(${pay.extraLeaveDays} extra)"))
+                    }
+                    add(Line("Base Pay", money(pay.basePay), bold = true))
+                    if (pay.overtimePay > 0) add(Line("Overtime Pay (${pay.overtimeMinutes} min)", money(pay.overtimePay)))
+                    if (pay.closureExtraPay > 0) add(Line("Closure Day Extra", money(pay.closureExtraPay)))
+                    if (pay.transactionEarnings > 0) add(Line("Bonus / Incentives", money(pay.transactionEarnings)))
+                    if (pay.absentDeductions > 0) add(Line("Absent Days", "− " + money(pay.absentDeductions)))
+                    if (pay.leaveDeductions > 0) add(Line("Leave Deduction", "− " + money(pay.leaveDeductions)))
+                    if (pay.lateDeductions > 0) add(Line("Late Deduction (${pay.lateMinutes} min)", "− " + money(pay.lateDeductions)))
+                    if (pay.delayPenalty > 0) add(Line("Project Delay Penalty", "− " + money(pay.delayPenalty)))
+                    if (pay.transactionDeductions > 0) add(Line("Advances / Recoveries", "− " + money(pay.transactionDeductions)))
                 }
-                if (pay.leaveDays > 0 || pay.extraLeaveDays > 0) {
-                    add(Line("Leave Days", pay.leaveDays.toString(), muted = "(${pay.extraLeaveDays} extra)"))
-                }
-                add(Line("Base Pay", money(pay.basePay), bold = true))
-                if (pay.overtimePay > 0) add(Line("Overtime Pay (${pay.overtimeMinutes} min)", money(pay.overtimePay)))
-                if (pay.closureExtraPay > 0) add(Line("Closure Day Extra", money(pay.closureExtraPay)))
-                if (pay.transactionEarnings > 0) add(Line("Bonus / Incentives", money(pay.transactionEarnings)))
-                if (pay.leaveDeductions > 0) add(Line("Leave Deduction", "− " + money(pay.leaveDeductions)))
-                if (pay.lateDeductions > 0) add(Line("Late Deduction (${pay.lateMinutes} min)", "− " + money(pay.lateDeductions)))
-                if (pay.delayPenalty > 0) add(Line("Project Delay Penalty", "− " + money(pay.delayPenalty)))
-                if (pay.transactionDeductions > 0) add(Line("Advances / Recoveries", "− " + money(pay.transactionDeductions)))
                 add(Line("Gross Pay", money(pay.grossPay), bold = true))
                 add(Line("Total Deductions", "− " + money(pay.totalDeductions), bold = true))
             }

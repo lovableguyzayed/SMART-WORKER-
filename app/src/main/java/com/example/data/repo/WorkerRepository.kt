@@ -69,7 +69,7 @@ class WorkerRepository(private val db: AppDatabase) {
     suspend fun toggleActive(workerId: Long): String? {
         val worker = db.workerDao().byId(workerId) ?: return null
         val newStatus = if (worker.status == "active") "inactive" else "active"
-        db.workerDao().update(worker.copy(status = newStatus))
+        db.workerDao().update(worker.copy(status = newStatus, updatedAt = java.time.LocalDateTime.now()))
         return if (newStatus == "inactive") "${worker.fullName} has been deactivated."
         else "${worker.fullName} has been reactivated."
     }

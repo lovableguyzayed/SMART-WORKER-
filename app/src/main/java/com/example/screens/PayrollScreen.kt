@@ -686,7 +686,7 @@ private fun BatchRow(b: PayrollBatch, onClick: () -> Unit) {
 }
 
 @Composable
-private fun WorkerPayRow(
+internal fun WorkerPayRow(
     row: PayrollRepository.PayrollRow,
     isAdmin: Boolean,
     onOpen: () -> Unit,
@@ -697,6 +697,21 @@ private fun WorkerPayRow(
         "paid" -> Lime
         "pending" -> Sun
         else -> OnDarkFaint
+    }
+    var confirmUnpay by remember { mutableStateOf(false) }
+    if (confirmUnpay) {
+        AlertDialog(
+            onDismissRequest = { confirmUnpay = false },
+            title = { Text("Mark as not paid?") },
+            text = {
+                Text(
+                    "${row.worker.fullName} is locked as paid at ${money(row.pay.estimatedPay)}. " +
+                        "Unlocking recalculates the month with today's rates and attendance.",
+                )
+            },
+            confirmButton = { TextButton(onClick = { confirmUnpay = false; onTogglePaid() }) { Text("Unlock") } },
+            dismissButton = { TextButton(onClick = { confirmUnpay = false }) { Text("Cancel") } },
+        )
     }
     SwCard(Modifier.fillMaxWidth(), onClick = onOpen) {
         Row(Modifier.fillMaxWidth().padding(13.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -719,10 +734,20 @@ private fun WorkerPayRow(
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    "${row.pay.paidDays} paid days  ·  ${row.worker.payType.replaceFirstChar { it.uppercase() }}",
+                    "${row.pay.paidDays} paid days  ·  ${row.worker.payType.replaceFirstChar { it.uppercase() }}" +
+                        if (row.worker.status == "active") "" else "  ·  Inactive",
                     style = SwType.Caption, color = OnDarkMuted,
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
+                if (row.openDays > 0) {
+                    Text("Gaya baaki: ${row.openDays} day(s)", style = SwType.Caption, color = Sun)
+                }
+                if (row.worker.payType == PayTypes.PROJECT && row.pay.basePay == 0.0 && row.pay.locked == null) {
+                    Text("Project pay comes on completion", style = SwType.Caption, color = OnDarkMuted)
+                }
+                row.pay.locked?.let {
+                    Text("Locked as paid. Now works out to ${money(it.recalculatedNet)}", style = SwType.Caption, color = Sun)
+                }
             }
             Spacer(Modifier.width(8.dp))
             Column(horizontalAlignment = Alignment.End) {
@@ -738,7 +763,9 @@ private fun WorkerPayRow(
                         .background(statusColor.copy(alpha = 0.18f))
                         .then(
                             if (isAdmin && row.recordId != null) {
-                                Modifier.clickable(onClick = onTogglePaid)
+                                Modifier.clickable {
+                                    if (row.status == "paid") confirmUnpay = true else onTogglePaid()
+                                }
                             } else {
                                 Modifier
                             },

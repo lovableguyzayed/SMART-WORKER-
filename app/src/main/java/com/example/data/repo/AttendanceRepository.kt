@@ -285,6 +285,37 @@ class AttendanceRepository(
         MarkResult.Ok(message, if (changes.isEmpty()) null else Undo(changes))
     }
 
+    /** Entries before [today] with an arrival but no leaving time, newest first. */
+    fun withoutCheckOut(today: LocalDate) = db.attendanceDao().openBefore(today)
+
+    /** False while an overnight shift that began yesterday is still running. */
+    fun shiftIsOver(worker: Worker, record: AttendanceRecord): Boolean {
+        val cameAt = record.checkInTime ?: return true
+        return leavingAt(worker, record.date, cameAt, worker.endTime ?: DEFAULT_END) <= now()
+    }
+
+    /**
+     * Close forgotten entries at each worker's shift end. Hourly workers are left
+     * out: their whole pay depends on the leaving time, so it must be a real one.
+     */
+    suspend fun checkOutAtShiftEnd(
+        actor: User, entries: List<Pair<Worker, AttendanceRecord>>,
+    ): MarkResult = db.withTransaction {
+        if (!actor.isAdmin) return@withTransaction MarkResult.Denied(ASK_ADMIN)
+        val changes = mutableListOf<Change>()
+        for ((worker, record) in entries) {
+            if (worker.payType == PayTypes.HOURLY) continue
+            val result = act(actor, worker, record.date, AttendanceAction.CheckOut(), markedVia = "bulk")
+            (result as? MarkResult.Ok)?.undo?.let { changes += it.changes }
+        }
+        val left = entries.size - changes.size
+        val message = buildString {
+            append(if (changes.isEmpty()) "Nothing could be closed." else "${changes.size} marked out at shift end.")
+            if (left > 0) append(" $left need a time chosen by hand.")
+        }
+        MarkResult.Ok(message, if (changes.isEmpty()) null else Undo(changes))
+    }
+
     private val AttendanceRecord.isWorking: Boolean get() = status in WORKING
 
     private fun LocalDateTime.clock(): String = format(CLOCK)

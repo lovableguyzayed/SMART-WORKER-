@@ -31,6 +31,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.Flow
 
 // ─────────────────────────────────────────────────────────────────────────────
 //  Shared factory — hands each ViewModel the AppContainer.
@@ -42,6 +43,7 @@ class VmFactory(private val c: AppContainer) : ViewModelProvider.Factory {
         modelClass.isAssignableFrom(DashboardViewModel::class.java) -> DashboardViewModel(c)
         modelClass.isAssignableFrom(WorkersViewModel::class.java) -> WorkersViewModel(c)
         modelClass.isAssignableFrom(AttendanceViewModel::class.java) -> AttendanceViewModel(c)
+        modelClass.isAssignableFrom(MissingCheckoutViewModel::class.java) -> MissingCheckoutViewModel(c)
         modelClass.isAssignableFrom(PayrollViewModel::class.java) -> PayrollViewModel(c)
         modelClass.isAssignableFrom(TransactionsViewModel::class.java) -> TransactionsViewModel(c)
         modelClass.isAssignableFrom(NotificationsViewModel::class.java) -> NotificationsViewModel(c)
@@ -138,11 +140,58 @@ class DashboardViewModel(private val c: AppContainer) : ViewModel() {
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), DashboardState())
 
+    val missingCheckouts: StateFlow<Int> = missingCheckoutsFlow(c).map { it.size }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+
     /** Upcoming closure days (Flask dashboard parity). */
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     val upcomingClosures: StateFlow<List<com.example.data.model.ClosureDay>> =
         c.dayClock.today.flatMapLatest { c.catalogRepository.upcomingClosures(it) }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  Past days with no leaving time
+// ─────────────────────────────────────────────────────────────────────────────
+data class MissingCheckout(val worker: Worker, val record: AttendanceRecord)
+
+/** What the signed-in user may see and fix. */
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+private fun missingCheckoutsFlow(c: AppContainer): Flow<List<MissingCheckout>> = combine(
+    c.dayClock.today.flatMapLatest { c.attendanceRepository.withoutCheckOut(it) },
+    c.workerRepository.allWorkers,
+    c.authRepository.currentUser,
+) { records, workers, user ->
+    if (user == null) return@combine emptyList()
+    val byId = workers.associateBy { it.id }
+    records.mapNotNull { r -> byId[r.workerId]?.let { MissingCheckout(it, r) } }.filter {
+        c.attendanceRepository.shiftIsOver(it.worker, it.record) &&
+            c.workerRepository.visibleToUser(it.worker, user, it.record.date)
+    }
+}
+
+class MissingCheckoutViewModel(private val c: AppContainer) : ViewModel() {
+    /** Null until loaded, so "all done" is never shown by mistake. */
+    val entries: StateFlow<List<MissingCheckout>?> = missingCheckoutsFlow(c)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    fun act(
+        actor: User, entry: MissingCheckout, action: AttendanceAction,
+        onResult: (AttendanceRepository.MarkResult) -> Unit,
+    ) {
+        viewModelScope.launch {
+            onResult(c.attendanceRepository.act(actor, entry.worker, entry.record.date, action))
+        }
+    }
+
+    fun closeAll(actor: User, onResult: (AttendanceRepository.MarkResult) -> Unit) {
+        val open = entries.value.orEmpty().map { it.worker to it.record }
+        viewModelScope.launch { onResult(c.attendanceRepository.checkOutAtShiftEnd(actor, open)) }
+    }
+
+    fun undo(actor: User, undo: AttendanceRepository.Undo, onDone: (String) -> Unit) {
+        viewModelScope.launch { onDone(c.attendanceRepository.undo(actor, undo)) }
+    }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -303,12 +352,13 @@ class PayrollViewModel(private val c: AppContainer) : ViewModel() {
 
     fun generate(onDone: (String) -> Unit) {
         viewModelScope.launch {
-            val count = c.payrollRepository.generate(
+            val done = c.payrollRepository.generate(
                 _period.value.monthValue, _period.value.year, _siteId.value,
             )
             refresh()
             val scope = _siteId.value?.let { id -> sites.value.firstOrNull { it.id == id }?.name }
-            onDone("Payroll generated for $count worker(s)" + (scope?.let { " at $it." } ?: "."))
+            val kept = if (done.keptPaid > 0) " ${done.keptPaid} already paid, left unchanged." else ""
+            onDone("Payroll generated for ${done.saved} worker(s)" + (scope?.let { " at $it." } ?: ".") + kept)
         }
     }
 

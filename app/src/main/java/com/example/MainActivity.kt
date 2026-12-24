@@ -326,6 +326,11 @@ fun MainShell(appVm: AppViewModel, factory: VmFactory, snackbarHost: SnackbarHos
                             currentScreen = "worker_report"
                         },
                     )
+                    "missing_checkout" -> com.example.screens.MissingCheckoutScreen(
+                        vm = viewModel(factory = factory),
+                        user = user,
+                        onBack = { currentScreen = "home" },
+                    )
                     "quick_mark" -> com.example.screens.QuickMarkScreen(
                         vm = viewModel(factory = factory),
                         user = user,

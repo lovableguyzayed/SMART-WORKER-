@@ -22,7 +22,7 @@ class AppContainer(
     val authRepository = AuthRepository(db, context)
     val workerRepository = WorkerRepository(db)
     val attendanceRepository = AttendanceRepository(db)
-    val payrollRepository = PayrollRepository(db)
+    val payrollRepository = PayrollRepository(db) { dayClock.today.value }
     val catalogRepository = CatalogRepository(db)
     val syncManager = SyncManager(db, context)
 

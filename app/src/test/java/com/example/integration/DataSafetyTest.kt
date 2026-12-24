@@ -11,6 +11,7 @@ import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.room.Room
@@ -30,7 +31,9 @@ import com.example.ui.vm.VmFactory
 import com.example.ui.vm.WorkerFormViewModel
 import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
 import java.time.LocalDate
+import java.time.LocalTime
 import java.util.Locale
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -283,6 +286,69 @@ class DataSafetyTest {
         openFix()
         compose.onNodeWithText("Entry hatao (remove)").performClick()
         compose.waitUntil(15_000) { entry() == null }
+    }
+
+    // ── No. 37 and 8, through the real app ─────────────────────────────────
+
+    @Test
+    fun forgottenCheckOut_isOnTheHomeScreen_andCanBeClosedFromThere() {
+        startAppAsAdmin()
+        val day = LocalDate.now().minusDays(2)
+        runBlocking {
+            // The demo data may leave days open too; this test needs exactly one.
+            c.db.attendanceDao().openBefore(LocalDate.now()).first().forEach { c.db.attendanceDao().delete(it) }
+            val id = c.db.workerDao().insert(
+                worker("Zahid Khan", "MA900").copy(startTime = LocalTime.of(9, 0), endTime = LocalTime.of(18, 0)),
+            )
+            c.db.attendanceDao().upsert(
+                AttendanceRecord(workerId = id, date = day, status = AttendanceStatus.PRESENT, checkInTime = day.atTime(9, 0)),
+            )
+        }
+        waitForText("Gaya baaki: 1")
+        compose.onNodeWithText("Gaya baaki: 1").performClick()
+        waitForText("Zahid Khan")
+        compose.onNodeWithText("Sab shift ke time par gaye").performClick()
+        waitForText("Confirm")
+        compose.onNodeWithText("Confirm").performClick()
+        waitForText("Sab poora hai")
+
+        compose.onNodeWithText("Undo").performClick()
+        waitForText("Zahid Khan")
+        tapIcon("Back")
+        waitForText("Gaya baaki: 1")
+    }
+
+    @Test
+    fun paidMonth_isNotUnlockedByASingleTap() {
+        startAppAsAdmin()
+        val now = java.time.YearMonth.now()
+        fun paidCount() = runBlocking { c.db.payrollDao().forMonthOnce(now.monthValue, now.year) }.count { it.status == "paid" }
+        runBlocking {
+            c.payrollRepository.generate(now.monthValue, now.year)
+            c.db.payrollDao().forMonthOnce(now.monthValue, now.year).forEach {
+                if (it.status != "paid") c.payrollRepository.togglePaid(it.id)
+            }
+        }
+        val all = paidCount()
+        tapIcon("Payroll")
+        waitForText("Salary")
+        compose.onNodeWithText("Salary").performClick()
+        val name = runBlocking { c.db.workerDao().activeOnce() }.first().fullName
+        compose.waitUntil(15_000) {
+            runCatching {
+                compose.onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToNode(hasText(name))
+            }.isSuccess
+        }
+        // The pill on that worker's own row; the last one on screen may sit under the navigation bar.
+        val rowY = compose.onNodeWithText(name).fetchSemanticsNode().boundsInRoot.center.y
+        val pills = compose.onAllNodesWithText("Paid")
+        val nearest = pills.fetchSemanticsNodes().map { kotlin.math.abs(it.boundsInRoot.center.y - rowY) }
+            .withIndex().minByOrNull { it.value }!!.index
+        pills[nearest].performClick()
+        waitForText("Mark as not paid?")
+        assertEquals(all, paidCount())
+        compose.onNodeWithText("Unlock").performClick()
+        compose.waitUntil(15_000) { paidCount() == all - 1 }
     }
 
     // ── No. 17 ─────────────────────────────────────────────────────────────

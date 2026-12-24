@@ -30,18 +30,20 @@ object CsvExporter {
             row(
                 "Worker ID", "Name", "Department", "Pay Type", "Days Marked", "Paid Days",
                 "Overtime Min", "Base Pay", "Overtime Pay", "Bonus/Extras", "Gross Pay",
-                "Leave Deduction", "Late Deduction", "Delay Penalty", "Advances/Recoveries",
+                "Absent Deduction", "Leave Deduction", "Late Deduction", "Delay Penalty", "Advances/Recoveries",
                 "Total Deductions", "Net Pay", "Status",
             )
         )
         rows.forEach { r ->
+            // A locked month's items follow today's data and would not add up to what was paid.
+            fun item(v: Double): Any = if (r.pay.locked == null) v else ""
             appendLine(
                 row(
                     r.worker.workerCode, r.worker.fullName, r.worker.department, r.worker.payType,
                     r.attendance.totalMarkedDays, r.pay.paidDays, r.pay.overtimeMinutes,
-                    r.pay.basePay, r.pay.overtimePay, r.pay.transactionEarnings, r.pay.grossPay,
-                    r.pay.leaveDeductions, r.pay.lateDeductions, r.pay.delayPenalty,
-                    r.pay.transactionDeductions, r.pay.totalDeductions, r.pay.estimatedPay, r.status,
+                    item(r.pay.basePay), item(r.pay.overtimePay), item(r.pay.transactionEarnings), r.pay.grossPay,
+                    item(r.pay.absentDeductions), item(r.pay.leaveDeductions), item(r.pay.lateDeductions),
+                    item(r.pay.delayPenalty), item(r.pay.transactionDeductions), r.pay.totalDeductions, r.pay.estimatedPay, r.status,
                 )
             )
         }

@@ -72,6 +72,9 @@ import org.robolectric.annotation.GraphicsMode
 import androidx.compose.ui.test.isDialog
 import com.example.screens.AttendanceDialog
 import com.example.screens.FixEntryDialog
+import com.example.screens.MissingCheckoutContent
+import com.example.screens.WorkerPayRow
+import com.example.ui.vm.MissingCheckout
 import com.example.ui.SwTimePickerDialog
 import java.time.LocalTime
 
@@ -170,6 +173,7 @@ class UiScreenshotTest {
     @Test
     fun dashboard() = shot("01-dashboard") {
         DashboardContent(
+            missingCheckouts = 3,
             state = dashboardState,
             upcomingClosures = closures,
             companyName = "Shreeji Constructions",
@@ -468,6 +472,42 @@ class UiScreenshotTest {
             SmartWorkerTheme { SwTimePickerDialog(LocalTime.of(9, 0), onDismiss = {}, onPick = {}, onClear = {}) }
         }
         compose.onNode(isDialog()).captureRoboImage("build/outputs/roborazzi/15-time-picker.png")
+    }
+
+    @Test
+    fun missingCheckout() = shot("17-gaya-baaki") {
+        fun open(id: Long, name: String, code: String, day: Int, payType: String = "daily") = MissingCheckout(
+            worker(id, name, code).copy(payType = payType),
+            AttendanceRecord(
+                id = id, workerId = id, date = LocalDate.of(2026, 11, day), status = AttendanceStatus.PRESENT,
+                checkInTime = LocalDateTime.of(2026, 11, day, 9, 2),
+            ),
+        )
+        MissingCheckoutContent(
+            entries = listOf(
+                open(1, "Suresh Patil", "MA001", 9),
+                open(2, "Anita Deshmukh", "MA002", 9),
+                open(3, "Imran Shaikh", "CA014", 7, payType = "hourly"),
+            ),
+            isAdmin = true, onOpen = {}, onCloseAll = {}, onBack = {},
+        )
+    }
+
+    @Test
+    fun payrollSalaryRows() = shot("18-payroll-rows") {
+        val paidLower = payRow(1, "Suresh Patil", "MA001", 18720.0, "paid").let {
+            it.copy(pay = it.pay.copy(locked = PayrollCalculator.PaidFigures(20000.0, 1280.0, 19450.0)))
+        }
+        Column(
+            Modifier.fillMaxSize().background(Ink).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            listOf(
+                paidLower,
+                payRow(2, "Anita Deshmukh", "MA002", 17940.0, "pending").copy(openDays = 2),
+                payRow(3, "Imran Shaikh", "CA014", 6200.0, "pending").let { it.copy(worker = it.worker.copy(status = "inactive")) },
+            ).forEach { WorkerPayRow(row = it, isAdmin = true, onOpen = {}, onTogglePaid = {}) }
+        }
     }
 
     @Test

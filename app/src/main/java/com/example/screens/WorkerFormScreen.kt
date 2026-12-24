@@ -206,7 +206,7 @@ fun WorkerFormScreen(
                     PayTypes.PROJECT -> {
                         FormField("Project rate (₹) *", form.projectRate, KeyboardType.Decimal) { v -> vm.update { it.copy(projectRate = v) } }
                         Text(
-                            "Fixed rate per payroll period. Project delay penalties (configured on the project) are deducted automatically.",
+                            "Paid once per project, in the month the project is completed or this worker's assignment ends. Assign the worker to a project. Delay penalties set on the project are deducted then.",
                             fontSize = 12.sp, color = TextSecondary,
                         )
                     }
@@ -268,6 +268,10 @@ private fun MonthlySection(vm: WorkerFormViewModel, form: WorkerFormViewModel.Fo
             FormField("Hours / day", form.standardWorkingHours, KeyboardType.Number) { v -> vm.update { it.copy(standardWorkingHours = v) } }
         }
     }
+    Text(
+        "Each absent day cuts salary ÷ working days.",
+        fontSize = 12.sp, color = TextSecondary,
+    )
     ShiftFields(vm, form)
     OvertimeFields(vm, form)
     LatePolicyFields(vm, form)
@@ -286,6 +290,10 @@ private fun MonthlySection(vm: WorkerFormViewModel, form: WorkerFormViewModel.Fo
                 FormField("Deduction / extra day (₹)", form.leaveDeduction, KeyboardType.Decimal) { v -> vm.update { it.copy(leaveDeduction = v) } }
             }
         }
+        Text(
+            "Leave the deduction blank to use salary ÷ working days.",
+            fontSize = 12.sp, color = TextSecondary,
+        )
     }
 
     SwitchRow(

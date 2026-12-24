@@ -142,13 +142,108 @@ class PayrollCalculatorTest {
             department = "Carpentry", employeeType = "Contract", joinDate = LocalDate.of(2024, 1, 1),
             payType = PayTypes.PROJECT, projectRate = 50000.0,
         )
-        val project = Project(id = 10, name = "Tower A", deadline = LocalDate.of(2024, 5, 10), penaltyType = "fixed", penaltyValue = 500.0)
+        val project = Project(id = 10, name = "Tower A", deadline = LocalDate.of(2024, 5, 10), penaltyType = "fixed", penaltyValue = 500.0, completionDate = end)
         val assignment = ProjectAssignment(id = 1, workerId = 5, projectId = 10, startDate = LocalDate.of(2024, 4, 1))
         val pay = PayrollCalculator.paySummary(
             PayInputs(projWorker, emptyList(), start, end, assignments = listOf(assignment), projectsById = mapOf(10L to project))
         )
         assertEquals(50000.0, pay.basePay, 0.01)
         assertEquals(10500.0, pay.delayPenalty, 0.01)
+    }
+
+    private fun day(cin: String, cout: String, status: String = "present") =
+        rec(start, status, LocalTime.parse(cin), LocalTime.parse(cout))
+
+    private fun pay(worker: Worker, vararg records: AttendanceRecord) =
+        PayrollCalculator.paySummary(PayInputs(worker, records.toList(), start, end))
+
+    // ── No. 6 ──────────────────────────────────────────────────────────────
+
+    @Test
+    fun arrivalInsideGrace_isPaidInFull_andOneMinuteLaterIsNot() {
+        assertEquals(800.0, pay(dailyWorker, day("09:05", "18:00")).estimatedPay, 0.01)
+        assertEquals(800.0, pay(dailyWorker, day("09:10", "18:00")).estimatedPay, 0.01)
+        assertEquals(800.0 * 529 / 540, pay(dailyWorker, day("09:11", "18:00", "late")).estimatedPay, 0.01)
+    }
+
+    @Test
+    fun graceDoesNotHideLeavingEarly() {
+        assertEquals(800.0 * 480 / 540, pay(dailyWorker, day("09:05", "17:00")).estimatedPay, 0.01)
+    }
+
+    @Test
+    fun oneLateArrival_isCutOnce_atWhicheverCutIsBigger() {
+        fun policy(rate: Double) = dailyWorker.copy(
+            latePolicyEnabled = true, lateDeductionPerUnit = rate, lateDeductionType = "minute",
+        )
+        val late = day("09:30", "18:00", "late") // half an hour costs 44.44 of the wage
+        assertEquals(800.0 - 44.44, pay(policy(1.0), late).estimatedPay, 0.01)
+        assertEquals(800.0 - 60.0, pay(policy(2.0), late).estimatedPay, 0.01)
+    }
+
+    @Test
+    fun latePolicy_stillCutsMonthlySalary_butNotInsideGrace() {
+        val w = monthlyWorker.copy(
+            startTime = LocalTime.of(9, 0), endTime = LocalTime.of(18, 0),
+            latePolicyEnabled = true, lateDeductionPerUnit = 2.0, lateDeductionType = "minute",
+        )
+        assertEquals(26000.0, pay(w, day("09:05", "18:00")).estimatedPay, 0.01)
+        assertEquals(26000.0 - 60.0, pay(w, day("09:30", "18:00", "late")).estimatedPay, 0.01)
+    }
+
+    // ── No. 7 ──────────────────────────────────────────────────────────────
+
+    @Test
+    fun monthlyWorker_losesOneWorkingDaysPay_forEachAbsentDay() {
+        val absences = (0L..2L).map { rec(start.plusDays(it), "absent", null, null) }.toTypedArray()
+        val p = pay(monthlyWorker, *absences)
+        assertEquals(3000.0, p.absentDeductions, 0.01)
+        assertEquals(23000.0, p.estimatedPay, 0.01)
+    }
+
+    @Test
+    fun monthlyAbsences_neverCutMoreThanTheSalary() {
+        val all = (0L..30L).map { rec(start.plusDays(it), "absent", null, null) }.toTypedArray()
+        assertEquals(0.0, pay(monthlyWorker, *all).estimatedPay, 0.01)
+    }
+
+    @Test
+    fun extraLeave_withNoAmountSet_costsOneWorkingDay() {
+        val records = (0L..3L).map { rec(start.plusDays(it), "leave", null, null) }
+        val p = PayrollCalculator.paySummary(
+            PayInputs(monthlyWorker.copy(leaveDeductionPerDay = null), records, start, end, leaveDaysUsedBefore = 9),
+        )
+        assertEquals(2000.0, p.leaveDeductions, 0.01)
+    }
+
+    @Test
+    fun monthlySalary_coversOnlyTheDaysEmployed() {
+        val joined = monthlyWorker.copy(joinDate = LocalDate.of(2024, 5, 17))
+        assertEquals(26000.0 * 15 / 31, pay(joined).estimatedPay, 0.01)
+        assertEquals(0.0, pay(monthlyWorker.copy(joinDate = LocalDate.of(2024, 6, 1))).estimatedPay, 0.01)
+        val left = PayInputs(monthlyWorker, emptyList(), start, end, lastWorkedDay = LocalDate.of(2024, 5, 10))
+        assertEquals(26000.0 * 10 / 31, PayrollCalculator.paySummary(left).estimatedPay, 0.01)
+    }
+
+    @Test
+    fun projectRate_isPaidOnce_inTheMonthItFinishes() {
+        val w = dailyWorker.copy(payType = PayTypes.PROJECT, projectRate = 50000.0)
+        val began = ProjectAssignment(id = 1, workerId = 1, projectId = 10, startDate = LocalDate.of(2024, 3, 1))
+        fun paid(month: Int, project: Project, vararg own: ProjectAssignment): Double {
+            val ym = java.time.YearMonth.of(2024, month)
+            return PayrollCalculator.paySummary(
+                PayInputs(w, emptyList(), ym.atDay(1), ym.atEndOfMonth(), assignments = own.toList(), projectsById = mapOf(10L to project)),
+            ).basePay
+        }
+        val running = Project(id = 10, name = "Tower A")
+        val done = running.copy(completionDate = LocalDate.of(2024, 5, 20), status = "completed")
+        assertEquals(listOf(0.0, 0.0, 0.0), (4..6).map { paid(it, running, began) })
+        assertEquals(listOf(0.0, 50000.0, 0.0), (4..6).map { paid(it, done, began) })
+
+        val ended = began.copy(status = "completed", endDate = LocalDate.of(2024, 4, 15))
+        assertEquals(listOf(50000.0, 0.0), (4..5).map { paid(it, done, ended) })
+        val moved = began.copy(status = "transferred", endDate = LocalDate.of(2024, 4, 15))
+        assertEquals(listOf(0.0, 50000.0), (4..5).map { paid(it, done, moved) })
     }
 
     @Test

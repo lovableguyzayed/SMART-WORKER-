@@ -40,17 +40,33 @@ object PayrollCalculator {
 
     enum class PayMode { NONE, FULL_DAY, HALF_DAY, PRO_RATA }
 
+    /**
+     * Minutes the wage is based on. Someone who arrives inside the late grace is
+     * paid from the shift start: a grace that still cost money was no grace.
+     */
+    fun paidMinutes(worker: Worker, record: AttendanceRecord): Int {
+        val worked = workedMinutes(record)
+        val cameAt = record.checkInTime
+        val leftAt = record.checkOutTime
+        val shiftStart = worker.startTime
+        if (worked <= 0 || cameAt == null || leftAt == null || shiftStart == null) return worked
+        val startAt = record.date.atTime(shiftStart)
+        if (cameAt <= startAt || isLateCheckIn(worker, record.date, cameAt)) return worked
+        return Duration.between(startAt, leftAt).toMinutes().toInt()
+    }
+
     /** Daily wage owed for one attendance record (daily-rate workers). */
     fun dailyWageForRecord(worker: Worker, record: AttendanceRecord?): Pair<Double, PayMode> {
-        val dailyRate = worker.dailyRate ?: 0.0
-        val halfDayRate = worker.halfDayRate ?: if (dailyRate > 0) dailyRate / 2.0 else 0.0
-
         if (record == null || record.status !in listOf(AttendanceStatus.PRESENT, AttendanceStatus.LATE)) {
             return 0.0 to PayMode.NONE
         }
+        return dailyWageForMinutes(worker, paidMinutes(worker, record))
+    }
 
+    private fun dailyWageForMinutes(worker: Worker, worked: Int): Pair<Double, PayMode> {
+        val dailyRate = worker.dailyRate ?: 0.0
+        val halfDayRate = worker.halfDayRate ?: if (dailyRate > 0) dailyRate / 2.0 else 0.0
         val scheduled = scheduledMinutesForDay(worker)
-        val worked = workedMinutes(record)
         if (scheduled <= 0 || worked <= 0) return dailyRate to PayMode.FULL_DAY
 
         val halfDayLimit = scheduled / 2.0 + halfDayGraceMinutes(worker)
@@ -59,6 +75,16 @@ object PayrollCalculator {
 
         // After the grace window, pay follows exact minute-based pro-rata.
         return (worked.toDouble() / scheduled) * dailyRate to PayMode.PRO_RATA
+    }
+
+    /** What arriving late has already taken off this day's daily wage. */
+    private fun wageLostToLateness(worker: Worker, record: AttendanceRecord): Double {
+        if (worker.payType != PayTypes.DAILY || workedMinutes(record) <= 0) return 0.0
+        val shiftStart = worker.startTime ?: return 0.0
+        val leftAt = record.checkOutTime ?: return 0.0
+        val fromStart = Duration.between(record.date.atTime(shiftStart), leftAt).toMinutes().toInt()
+        val onTime = dailyWageForMinutes(worker, fromStart).first
+        return maxOf(onTime - dailyWageForRecord(worker, record).first, 0.0)
     }
 
     fun overtimeMinutesForRecord(worker: Worker, record: AttendanceRecord?): Int {
@@ -198,9 +224,8 @@ object PayrollCalculator {
     data class DelayCharge(val projectName: String, val days: Long, val perDay: Double, val amount: Double)
 
     /**
-     * Per-day project delay penalty for project-based workers. Only overdue
-     * days inside this payroll period are charged, so a delay spanning months
-     * is never double-billed.
+     * Per-day project delay penalty for project-based workers, for the overdue
+     * days inside the given period.
      */
     fun delayPenalty(
         worker: Worker,
@@ -244,6 +269,32 @@ object PayrollCalculator {
         return round2(total) to breakdown
     }
 
+    // ── Project completion ──────────────────────────────────────────────────
+
+    private data class FinishedProject(
+        val project: Project,
+        val finishedOn: LocalDate,
+        val assignments: List<ProjectAssignment>,
+    )
+
+    /**
+     * Projects whose work ended for this worker inside the period: the day the
+     * project was completed, or the day the worker's own assignment was ended if
+     * that came first. A project finishes once, so its rate is paid once. Being
+     * transferred elsewhere is not finishing.
+     */
+    private fun projectsFinishedIn(inputs: PayInputs): List<FinishedProject> =
+        inputs.assignments.filter { it.projectId != null }.groupBy { it.projectId }.mapNotNull { (id, own) ->
+            val project = id?.let { inputs.projectsById[it] } ?: return@mapNotNull null
+            val latest = own.maxWith(compareBy<ProjectAssignment>({ it.startDate }, { it.id }))
+            val left = if (latest.status == "completed") latest.endDate ?: latest.startDate else null
+            val completed = project.completionDate ?: project.endDate.takeIf { project.status == "completed" }
+            val finishedOn = listOfNotNull(left, completed).minOrNull() ?: return@mapNotNull null
+            // Someone added after completion cannot have finished before starting.
+            val day = maxOf(finishedOn, own.minOf { it.startDate })
+            FinishedProject(project, day, own).takeIf { day in inputs.periodStart..inputs.periodEnd }
+        }
+
     // ── Attendance summary ──────────────────────────────────────────────────
 
     data class AttendanceSummary(
@@ -273,6 +324,8 @@ object PayrollCalculator {
         val payType: String,
         val basePay: Double,
         val overtimePay: Double,
+        /** Monthly workers: salary cut for days marked absent. */
+        val absentDeductions: Double,
         val leaveDeductions: Double,
         val lateDeductions: Double,
         val delayPenalty: Double,
@@ -298,10 +351,28 @@ object PayrollCalculator {
         val extraLeaveDays: Int,
         val closureExtraPay: Double,
         val policyNotes: List<String>,
+        /** Set when the month was paid at figures that differ from today's calculation. */
+        val locked: PaidFigures? = null,
     ) {
-        val grossPay: Double get() = round2(basePay + overtimePay + transactionEarnings)
-        val totalDeductions: Double get() = round2(deductions + transactionDeductions)
+        val grossPay: Double get() = locked?.gross ?: round2(basePay + overtimePay + transactionEarnings)
+        val totalDeductions: Double get() = locked?.deductions ?: round2(deductions + transactionDeductions)
+
+        /**
+         * This month as it was paid. Rates, attendance or advances changed since
+         * must not rewrite what the worker actually received.
+         */
+        fun asPaid(gross: Double, deductions: Double, net: Double, days: Int): PaySummary {
+            if (gross == grossPay && deductions == totalDeductions && net == estimatedPay) return this
+            return copy(
+                estimatedPay = net,
+                paidDays = days,
+                locked = PaidFigures(gross, deductions, recalculatedNet = estimatedPay),
+                policyNotes = listOf("Shown as paid. Later changes to rate or attendance are not included.") + policyNotes,
+            )
+        }
     }
+
+    data class PaidFigures(val gross: Double, val deductions: Double, val recalculatedNet: Double)
 
     data class PayInputs(
         val worker: Worker,
@@ -315,6 +386,8 @@ object PayrollCalculator {
         val leaveAdjustments: List<LeaveAdjustment> = emptyList(),
         /** Leave-status attendance days recorded before the period (for the leave ledger). */
         val leaveDaysUsedBefore: Int = 0,
+        /** Last day employed, for someone who has left; null while they are active. */
+        val lastWorkedDay: LocalDate? = null,
     )
 
     fun paySummary(inputs: PayInputs): PaySummary {
@@ -338,10 +411,13 @@ object PayrollCalculator {
             if (r.checkInTime == null || r.checkOutTime == null) continue
             if (r.checkOutTime <= r.checkInTime) continue
             workedMinutes += r.workedMinutes
-            lateMinutes += lateMinutesForRecord(worker, r)
         }
+        // Only arrivals past the grace are late.
+        val lateRecords = records.filter { it.status == AttendanceStatus.LATE }
+        lateMinutes = lateRecords.sumOf { lateMinutesForRecord(worker, it) }
 
         var basePay = 0.0
+        var absentDeductions = 0.0
         var leaveDeductions = 0.0
         var lateDeductions = 0.0
         var lateUnits = 0.0
@@ -385,13 +461,37 @@ object PayrollCalculator {
             )
         }
 
+        val finishedProjects =
+            if (worker.payType == PayTypes.PROJECT) projectsFinishedIn(inputs) else emptyList()
+
         when (worker.payType) {
             PayTypes.MONTHLY -> {
-                basePay = worker.monthlySalary ?: 0.0
-                if (worker.leavePolicyEnabled && worker.leaveDeductionPerDay != null) {
+                val salary = worker.monthlySalary ?: 0.0
+                val perDay = salary / (if (worker.monthlyWorkingDays > 0) worker.monthlyWorkingDays else 26)
+                basePay = salary
+                // Joined or left part-way through: only the days employed are owed.
+                val firstDay = maxOf(inputs.periodStart, worker.joinDate)
+                val lastDay = minOf(inputs.periodEnd, inputs.lastWorkedDay ?: inputs.periodEnd)
+                if (firstDay > inputs.periodStart || lastDay < inputs.periodEnd) {
+                    val daysInPeriod = ChronoUnit.DAYS.between(inputs.periodStart, inputs.periodEnd) + 1
+                    val daysEmployed = maxOf(ChronoUnit.DAYS.between(firstDay, lastDay) + 1, 0)
+                    basePay = salary * daysEmployed / daysInPeriod
+                    notes += "Salary for $daysEmployed of $daysInPeriod days employed this month."
+                }
+                val absentDays = records.count {
+                    it.status == AttendanceStatus.ABSENT && it.date in firstDay..lastDay
+                }
+                if (absentDays > 0) {
+                    absentDeductions = minOf(absentDays * perDay, basePay)
+                    notes += "$absentDays absent day(s) cut at ₹${round2(perDay)} per day."
+                }
+                if (worker.leavePolicyEnabled) {
                     extraLeaveDays = leaveBalance?.chargeableDays
                         ?: maxOf(0, summary.leaveDays - worker.allowedLeavesPerMonth)
-                    leaveDeductions = extraLeaveDays * (worker.leaveDeductionPerDay)
+                    leaveDeductions = minOf(
+                        extraLeaveDays * (worker.leaveDeductionPerDay ?: perDay),
+                        basePay - absentDeductions,
+                    )
                     if (leaveBalance != null && leaveBalance.balanceBefore > 0 && summary.leaveDays > worker.allowedLeavesPerMonth) {
                         notes += "Accumulated leave balance (${leaveBalance.balanceBefore} day(s)) adjusted before salary deduction."
                     }
@@ -405,18 +505,32 @@ object PayrollCalculator {
                 notes += "Hourly wage is based on check-in/check-out duration."
             }
             PayTypes.PROJECT -> {
-                basePay = worker.projectRate ?: 0.0
-                notes += "Project rate is fixed for the period."
+                basePay = finishedProjects.size * (worker.projectRate ?: 0.0)
+                notes += if (finishedProjects.isEmpty()) {
+                    "Project pay is added in the month the project is completed."
+                } else {
+                    "Project pay for: " + finishedProjects.joinToString { it.project.name } + "."
+                }
             }
         }
 
         if (worker.latePolicyEnabled && worker.lateDeductionPerUnit != null) {
+            val rate: Double = worker.lateDeductionPerUnit
             when (worker.lateDeductionType.lowercase()) {
                 "minute" -> { lateUnits = lateMinutes.toDouble(); lateUnitLabel = "minute" }
                 "hour" -> { lateUnits = lateMinutes / 60.0; lateUnitLabel = "hour" }
                 else -> { lateUnits = summary.lateDays.toDouble(); lateUnitLabel = "day" }
             }
-            lateDeductions = lateUnits * worker.lateDeductionPerUnit
+            // A daily wage already shrinks with the hours missed. Charge only what
+            // the policy asks beyond that, so one late arrival is never cut twice.
+            lateDeductions = lateRecords.sumOf { r ->
+                val units = when (lateUnitLabel) {
+                    "minute" -> lateMinutesForRecord(worker, r).toDouble()
+                    "hour" -> lateMinutesForRecord(worker, r) / 60.0
+                    else -> 1.0
+                }
+                maxOf(units * rate - wageLostToLateness(worker, r), 0.0)
+            }
             if (lateDeductions > 0) notes += "Late policy deduction applied per $lateUnitLabel."
         }
 
@@ -474,18 +588,21 @@ object PayrollCalculator {
         if (txnEarnings > 0) notes += "Bonus/extra payment transactions added to pay."
         if (txnDeductions > 0) notes += "Advance/loan/deduction transactions recovered from pay."
 
-        val (penalty, delayBreakdown) = delayPenalty(
-            worker, inputs.assignments, inputs.projectsById, inputs.periodStart, inputs.periodEnd,
-        )
+        // Charged with the project's pay, for the whole delay, not month by month.
+        val delayBreakdown = finishedProjects.flatMap { f ->
+            delayPenalty(worker, f.assignments, inputs.projectsById, f.assignments.minOf { it.startDate }, f.finishedOn).second
+        }
+        val penalty = round2(delayBreakdown.sumOf { it.amount })
         if (penalty > 0) notes += "Project delay penalty applied."
 
-        val deductions = leaveDeductions + lateDeductions + penalty
+        val deductions = absentDeductions + leaveDeductions + lateDeductions + penalty
         val estimated = basePay + overtimePay + txnEarnings - deductions - txnDeductions
 
         return PaySummary(
             payType = worker.payType,
             basePay = round2(basePay),
             overtimePay = round2(overtimePay),
+            absentDeductions = round2(absentDeductions),
             leaveDeductions = round2(leaveDeductions),
             lateDeductions = round2(lateDeductions),
             delayPenalty = penalty,

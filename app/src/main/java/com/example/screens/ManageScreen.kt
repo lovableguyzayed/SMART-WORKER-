@@ -451,7 +451,9 @@ private fun ProjectDialog(
                 onSave(
                     (existing ?: Project(name = "")).copy(
                         name = name.trim(), description = description, siteId = siteId,
-                        deadline = deadline, completionDate = completion,
+                        deadline = deadline,
+                        // Project workers are paid on completion, so it needs a date.
+                        completionDate = completion ?: if (status == "completed") LocalDate.now() else null,
                         penaltyType = penaltyType,
                         penaltyValue = penaltyValue.toDoubleOrNull() ?: 0.0,
                         status = status,

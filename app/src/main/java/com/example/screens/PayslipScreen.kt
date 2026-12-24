@@ -51,6 +51,7 @@ import com.example.ui.vm.PayslipViewModel
 import com.example.util.PayslipPdfExporter
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
+import com.example.ui.theme.Warning
 
 @Composable
 fun PayslipScreen(
@@ -118,14 +119,23 @@ fun PayslipScreen(
                         "Overtime" to "${row.pay.overtimeMinutes} min",
                     ),
                 )
+                row.pay.locked?.let {
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        "This month is locked as paid. With today's rates and attendance it works out to " +
+                            "${money(it.recalculatedNet)}.",
+                        fontSize = 13.sp, color = Warning,
+                    )
+                }
                 Spacer(Modifier.height(12.dp))
+                val itemised = row.pay.locked == null
                 SlipSection(
                     "Earnings",
                     buildList {
-                        add("Base pay" to money(row.pay.basePay))
-                        if (row.pay.overtimePay > 0) add("Overtime pay" to money(row.pay.overtimePay))
-                        if (row.pay.closureExtraPay > 0) add("Closure day extra" to money(row.pay.closureExtraPay))
-                        if (row.pay.transactionEarnings > 0) add("Bonus / incentives" to money(row.pay.transactionEarnings))
+                        if (itemised) add("Base pay" to money(row.pay.basePay))
+                        if (itemised && row.pay.overtimePay > 0) add("Overtime pay" to money(row.pay.overtimePay))
+                        if (itemised && row.pay.closureExtraPay > 0) add("Closure day extra" to money(row.pay.closureExtraPay))
+                        if (itemised && row.pay.transactionEarnings > 0) add("Bonus / incentives" to money(row.pay.transactionEarnings))
                         add("Gross pay" to money(row.pay.grossPay))
                     },
                 )
@@ -133,11 +143,12 @@ fun PayslipScreen(
                 SlipSection(
                     "Deductions",
                     buildList {
-                        if (row.pay.leaveDeductions > 0) add("Leave deduction" to money(row.pay.leaveDeductions))
-                        if (row.pay.lateDeductions > 0) add("Late deduction" to money(row.pay.lateDeductions))
-                        if (row.pay.delayPenalty > 0) add("Project delay penalty" to money(row.pay.delayPenalty))
-                        if (row.pay.transactionDeductions > 0) add("Advances / recoveries" to money(row.pay.transactionDeductions))
-                        if (isEmpty()) add("No deductions" to money(0.0))
+                        if (itemised && row.pay.absentDeductions > 0) add("Absent days" to money(row.pay.absentDeductions))
+                        if (itemised && row.pay.leaveDeductions > 0) add("Leave deduction" to money(row.pay.leaveDeductions))
+                        if (itemised && row.pay.lateDeductions > 0) add("Late deduction" to money(row.pay.lateDeductions))
+                        if (itemised && row.pay.delayPenalty > 0) add("Project delay penalty" to money(row.pay.delayPenalty))
+                        if (itemised && row.pay.transactionDeductions > 0) add("Advances / recoveries" to money(row.pay.transactionDeductions))
+                        if (itemised && isEmpty()) add("No deductions" to money(0.0))
                         add("Total deductions" to money(row.pay.totalDeductions))
                     },
                     valueColor = Danger,
