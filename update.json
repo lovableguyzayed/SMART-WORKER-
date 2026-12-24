@@ -1,8 +1,8 @@
 {
-  "latestVersionCode": 20200,
-  "latestVersionName": "2.2.0",
-  "apkUrl": "https://github.com/lovableguyzayed/SMART-WORKER-/releases/download/apk-build-16/SmartWorker-release.apk",
-  "releaseNotes": "• The whole interface is rebuilt on a dark design system — colour now carries meaning, so present, late and absent read at a glance\n• Dashboard leads with today's headline figure and tells you what still needs marking\n• Attendance gains a day strip: tap a date instead of stepping through one at a time\n• Payroll leads with net payable, and the month strip moves between periods in a tap\n• Workers, Quick Mark, Login, Profile and the ID card all rebuilt to match\n• Same data, same login — this installs straight over your current version",
+  "latestVersionCode": 20300,
+  "latestVersionName": "2.3.0",
+  "apkUrl": "https://github.com/lovableguyzayed/SMART-WORKER-/releases/download/apk-build-21/SmartWorker-release.apk",
+  "releaseNotes": "• Backup: poora data ek file mein save karo aur wapas lao (More → Backup)\n• Apna password: update ke baad naya password rakhna hoga. Jo recovery code dikhe, use kaagaz par likh lo\n• Haziri: galat entry theek karo ya hatao, aur bhoola hua \"Gaya\" time baad mein bharo\n• Payroll: hisaab ki galtiyan theek hui, isliye kuch salary pehle se alag dikh sakti hai. Paid mahine ab apne aap nahi badalte\n• Supervisor ko ab salary nahi dikhti, sirf apni site ke worker\n• Demo worker ek button se hatao\n• Aapka data waisa hi rahega. Purane app ke upar hi install karo, app mat hatao",
   "forceUpdate": false,
   "minSupportedVersionCode": 1
 }
