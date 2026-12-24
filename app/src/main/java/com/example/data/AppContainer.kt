@@ -13,8 +13,11 @@ import com.example.data.sync.SyncManager
  * Lightweight manual dependency-injection container. A single instance is held
  * by [SmartWorkerApp] and shared with every ViewModel through the factory.
  */
-class AppContainer(context: Context) {
-    val db: AppDatabase = AppDatabase.get(context)
+class AppContainer(
+    context: Context,
+    val db: AppDatabase = AppDatabase.get(context),
+    val dayClock: DayClock = DayClock(),
+) {
 
     val authRepository = AuthRepository(db, context)
     val workerRepository = WorkerRepository(db)

@@ -72,7 +72,6 @@ import com.example.ui.theme.SwType
 import com.example.ui.theme.Volt
 import com.example.ui.theme.White
 import com.example.ui.vm.QuickMarkViewModel
-import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
 /**
@@ -84,7 +83,8 @@ fun QuickMarkScreen(vm: QuickMarkViewModel, user: User, onBack: () -> Unit) {
     var code by remember { mutableStateOf("") }
     var scanning by remember { mutableStateOf(false) }
     val container = LocalAppContainer.current
-    val todayRecords by container.attendanceRepository.recordsOn(LocalDate.now())
+    val today by container.dayClock.today.collectAsStateLifecycle()
+    val todayRecords by remember(today) { container.attendanceRepository.recordsOn(today) }
         .collectAsStateWithLifecycle(initialValue = emptyList())
     val state by vm.state.collectAsStateLifecycle()
     val busy by vm.busy.collectAsStateLifecycle()

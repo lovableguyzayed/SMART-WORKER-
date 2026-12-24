@@ -30,6 +30,7 @@ import java.time.LocalDate
 import java.time.LocalTime
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.Job
 
 val EMPLOYEE_TYPES = listOf("Daily Wage", "Full Time", "Part Time", "Contract")
 
@@ -89,9 +90,34 @@ class WorkerFormViewModel(private val c: AppContainer) : ViewModel() {
     fun update(transform: (FormState) -> FormState) { _form.value = transform(_form.value) }
     fun clearError() { _error.value = null }
 
+    private var loadJob: Job? = null
+    private var saving = false
+
+    /**
+     * Point the form at [workerId], or at a new worker when null. This ViewModel
+     * outlives the screen, so every entry must come through here: otherwise
+     * "Add" shows the last edited worker and saving overwrites their record.
+     *
+     * An unsaved new-worker draft is kept, so leaving the form by accident does
+     * not lose what was typed.
+     */
+    fun open(workerId: Long?) {
+        loadJob?.cancel()
+        _error.value = null
+        if (workerId != null && workerId > 0) {
+            // Blank until loaded; saving a blank form fails validation.
+            _form.value = FormState(editingId = workerId)
+            load(workerId)
+            return
+        }
+        val draft = _form.value
+        val untouched = draft == FormState(joinDate = draft.joinDate)
+        if (draft.editingId != null || untouched) _form.value = FormState()
+    }
+
     /** Pre-fill the form from an existing worker (edit mode). */
-    fun load(workerId: Long) {
-        viewModelScope.launch {
+    private fun load(workerId: Long) {
+        loadJob = viewModelScope.launch {
             val w = c.workerRepository.workerOnce(workerId) ?: return@launch
             val t = DateTimeFormatter.ofPattern("HH:mm")
             _form.value = FormState(
@@ -123,10 +149,12 @@ class WorkerFormViewModel(private val c: AppContainer) : ViewModel() {
     }
 
     fun save(onSaved: (String) -> Unit) {
+        if (saving) return // a second tap must not add the worker twice
         val f = _form.value
         val problem = validate(f)
         if (problem != null) { _error.value = problem; return }
 
+        saving = true
         viewModelScope.launch {
             val timeFmt = DateTimeFormatter.ofPattern("HH:mm")
             fun parseTime(v: String): LocalTime? = try {
@@ -175,6 +203,7 @@ class WorkerFormViewModel(private val c: AppContainer) : ViewModel() {
             if (f.editingId == null) {
                 val code = c.workerRepository.generateWorkerCode(f.department)
                 c.workerRepository.addWorker(base.copy(workerCode = code))
+                _form.value = FormState()
                 onSaved("Worker ${f.fullName.trim()} added with ID $code.")
             } else {
                 val before = c.workerRepository.workerOnce(f.editingId) ?: return@launch
@@ -182,9 +211,10 @@ class WorkerFormViewModel(private val c: AppContainer) : ViewModel() {
                     before,
                     base.copy(workerCode = before.workerCode, createdAt = before.createdAt),
                 )
+                _form.value = FormState()
                 onSaved("Worker ${f.fullName.trim()} updated.")
             }
-        }
+        }.invokeOnCompletion { saving = false }
     }
 
     private fun validate(f: FormState): String? = when {

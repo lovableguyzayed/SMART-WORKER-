@@ -1,0 +1,226 @@
+package com.example.integration
+
+import android.app.Application
+import android.os.Looper
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
+import androidx.room.Room
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.example.AppRoot
+import com.example.data.AppContainer
+import com.example.data.DayClock
+import com.example.data.db.AppDatabase
+import com.example.data.model.PayTypes
+import com.example.data.model.Worker
+import com.example.data.model.WorkerTransaction
+import com.example.ui.LocalAppContainer
+import com.example.ui.theme.SmartWorkerTheme
+import com.example.ui.vm.AppViewModel
+import com.example.ui.vm.AttendanceViewModel
+import com.example.ui.vm.VmFactory
+import com.example.ui.vm.WorkerFormViewModel
+import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
+import java.time.LocalDate
+import java.util.Locale
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.fail
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/**
+ * Drives the real screens, ViewModels and Room database through the mistakes
+ * that used to damage or misreport data.
+ */
+@RunWith(AndroidJUnit4::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(application = Application::class, sdk = [34], qualifiers = RobolectricDeviceQualifiers.Pixel7)
+class DataSafetyTest {
+
+    @get:Rule
+    val compose = createComposeRule()
+
+    private var today: LocalDate = LocalDate.now()
+    private lateinit var c: AppContainer
+
+    @Before
+    fun setUp() {
+        val app = RuntimeEnvironment.getApplication()
+        val db = Room.inMemoryDatabaseBuilder(app, AppDatabase::class.java)
+            .allowMainThreadQueries().build()
+        c = AppContainer(app, db, DayClock { today })
+    }
+
+    private fun worker(name: String, code: String) = Worker(
+        workerCode = code, fullName = name, phone = "9000000000", position = "Mason",
+        department = "Masonry", employeeType = "Daily Wage", joinDate = today.minusMonths(2),
+        payType = PayTypes.DAILY, dailyRate = 500.0,
+    )
+
+    private fun until(what: String, condition: () -> Boolean) {
+        repeat(250) {
+            shadowOf(Looper.getMainLooper()).idle()
+            if (condition()) return
+            Thread.sleep(20)
+        }
+        fail("Timed out waiting for: $what")
+    }
+
+    private fun workers(): List<Worker> = runBlocking { c.db.workerDao().activeOnce() }
+
+    // ── No. 3 ──────────────────────────────────────────────────────────────
+
+    @Test
+    fun addAfterEdit_savesANewWorker_andLeavesTheOldOneAlone() {
+        val oldId = runBlocking { c.db.workerDao().insert(worker("Suresh", "MA001")) }
+        val vm = WorkerFormViewModel(c)
+
+        vm.open(oldId)
+        until("edit form to load") { vm.form.value.fullName == "Suresh" }
+
+        vm.open(null)
+        assertNull(vm.form.value.editingId)
+        assertEquals("", vm.form.value.fullName)
+
+        vm.update {
+            it.copy(fullName = "Imran", phone = "9111111111", position = "Helper", department = "Masonry", dailyRate = "400")
+        }
+        vm.save {}
+        vm.save {} // impatient second tap
+        until("new worker") { workers().size >= 2 }
+        until("form to reset") { vm.form.value.fullName.isEmpty() }
+
+        assertEquals(listOf("Imran", "Suresh"), workers().map { it.fullName })
+        assertEquals(500.0, workers().first { it.id == oldId }.dailyRate!!, 0.0)
+    }
+
+    @Test
+    fun leavingAnUnsavedNewWorker_keepsWhatWasTyped() {
+        val vm = WorkerFormViewModel(c)
+        vm.open(null)
+        vm.update { it.copy(fullName = "Half typed") }
+        vm.open(null)
+        assertEquals("Half typed", vm.form.value.fullName)
+    }
+
+    // ── No. 14 ─────────────────────────────────────────────────────────────
+
+    @Test
+    fun attendanceMovesToTheNewDay_whenTheAppWasLeftOpenOvernight() {
+        val vm = AttendanceViewModel(c)
+        assertEquals(today, vm.date.value)
+        vm.setDate(today.minusDays(3))
+
+        today = today.plusDays(1)
+        c.dayClock.refresh()
+        until("new day") { vm.date.value == today }
+    }
+
+    // ── Through the real app ───────────────────────────────────────────────
+
+    private fun startAppAsAdmin() {
+        runBlocking {
+            c.seedIfEmpty()
+            c.authRepository.login("admin", "admin123")
+        }
+        val appVm = AppViewModel(c)
+        val factory = VmFactory(c)
+        compose.setContent {
+            SmartWorkerTheme {
+                CompositionLocalProvider(LocalAppContainer provides c) {
+                    AppRoot(appVm, factory)
+                }
+            }
+        }
+    }
+
+    private fun waitForText(text: String) = compose.waitUntil(15_000) {
+        compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+    }
+
+    private fun waitGone(text: String) = compose.waitUntil(15_000) {
+        compose.onAllNodesWithText(text).fetchSemanticsNodes().isEmpty()
+    }
+
+    private fun tapIcon(description: String) {
+        compose.waitUntil(15_000) {
+            compose.onAllNodesWithContentDescription(description).fetchSemanticsNodes().size == 1
+        }
+        compose.onNodeWithContentDescription(description).performClick()
+    }
+
+    @Test
+    fun homeAddWorker_afterEditingSomeone_opensAnEmptyForm() {
+        startAppAsAdmin()
+        tapIcon("Workers")
+        waitForText("Arun Kumar")
+        compose.onNodeWithText("Arun Kumar").performClick()
+        waitForText("Edit\nWorker")
+        compose.onNodeWithText("Edit\nWorker").performClick()
+        waitForText("Edit Worker")
+        waitForText("Arun Kumar") // the form really did load them
+
+        waitGone("Worker Details")
+        tapIcon("Back")
+        waitForText("Worker Details")
+        waitGone("Edit Worker")
+        tapIcon("Back")
+        waitGone("Worker Details")
+        tapIcon("Home")
+
+        waitForText("Quick actions")
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Add worker"))
+        compose.onNodeWithText("Add worker").performClick()
+        waitForText("Basic Details")
+        waitGone("Quick actions")
+
+        compose.onAllNodesWithText("Edit Worker").assertCountEquals(0)
+        compose.onAllNodesWithText("Arun Kumar").assertCountEquals(0)
+    }
+
+    // ── No. 9 ──────────────────────────────────────────────────────────────
+
+    private fun netPayable(): String {
+        val now = java.time.YearMonth.now()
+        val net = runBlocking { c.payrollRepository.buildRows(now.monthValue, now.year) }.second.totalNet
+        return "₹" + String.format(Locale.forLanguageTag("en-IN"), "%,.0f", net)
+    }
+
+    @Test
+    fun payrollIsUpToDate_afterAnAdvanceWasAddedOnAnotherScreen() {
+        startAppAsAdmin()
+        val before = netPayable()
+        tapIcon("Payroll")
+        waitForText(before)
+
+        tapIcon("Home")
+        waitGone("NET PAYABLE")
+        runBlocking {
+            c.catalogRepository.saveTransaction(
+                WorkerTransaction(workerId = 1, txnType = "advance", amount = 777.0, date = LocalDate.now()),
+            )
+        }
+        val after = netPayable()
+        assertNotEquals(before, after)
+
+        tapIcon("Payroll")
+        waitForText(after)
+    }
+}

@@ -125,7 +125,7 @@ android {
   testOptions { unitTests { isIncludeAndroidResources = true } }
 }
 
-// The Roborazzi screenshot tests boot Robolectric, which downloads an
+// The screenshot and integration tests boot Robolectric, which downloads an
 // android-all runtime jar on first use. That download is a network dependency
 // the ordinary build should not carry — a transient failure there would fail
 // the APK build for reasons unrelated to the code. They run only when asked:
@@ -133,6 +133,7 @@ android {
 tasks.withType<Test>().configureEach {
   if (!project.hasProperty("includeScreenshots")) {
     exclude("com/example/screenshots/**")
+    exclude("com/example/integration/**")
   }
 }
 

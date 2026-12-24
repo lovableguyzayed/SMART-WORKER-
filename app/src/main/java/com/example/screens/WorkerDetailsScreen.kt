@@ -145,7 +145,9 @@ fun SmartWorkerWorkerDetailsScreen(
     LaunchedEffect(workerId) { adminVm.setWorker(workerId) }
 
     // This month's payroll slip powers the attendance-summary and leave cards.
-    val slip by produceState<PayrollRepository.PayrollRow?>(initialValue = null, workerId, worker) {
+    val slip by produceState<PayrollRepository.PayrollRow?>(
+        initialValue = null, workerId, worker, recentAttendance, recentTxns,
+    ) {
         val target = worker ?: return@produceState
         val ym = YearMonth.now()
         value = runCatching { container.payrollRepository.slip(target, ym.monthValue, ym.year) }.getOrNull()

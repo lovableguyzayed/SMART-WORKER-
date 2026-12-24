@@ -103,6 +103,8 @@ fun SmartWorkerPayrollScreen(
     val container = LocalAppContainer.current
     val context = LocalContext.current
 
+    LaunchedEffect(Unit) { vm.refresh() }
+
     val period by vm.period.collectAsStateLifecycle()
     val rows by vm.rows.collectAsStateLifecycle()
     val totals by vm.totals.collectAsStateLifecycle()
@@ -147,7 +149,9 @@ fun SmartWorkerPayrollScreen(
             if (isAdmin) vm.generate { toast = it } else toast = "Only an administrator can generate payroll."
         },
         onExport = {
-            if (rows.isEmpty()) {
+            if (loading) {
+                toast = "Still calculating. Try again in a moment."
+            } else if (rows.isEmpty()) {
                 toast = "Nothing to export yet."
             } else {
                 val scope = activeSite?.name?.replace(Regex("[^A-Za-z0-9]+"), "_")?.let { "_$it" } ?: ""

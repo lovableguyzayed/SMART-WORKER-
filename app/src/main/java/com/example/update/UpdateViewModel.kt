@@ -58,7 +58,10 @@ class UpdateViewModel(app: Application) : AndroidViewModel(app) {
         if (manager.needsInstallPermission()) {
             _downloadState.value = DownloadState.NeedsPermission(apk.absolutePath)
         } else {
-            manager.installApk(apk)
+            runCatching { manager.installApk(apk) }.onFailure {
+                _downloadState.value =
+                    DownloadState.Failed("Could not open the installer. Tap Retry.")
+            }
         }
     }
 

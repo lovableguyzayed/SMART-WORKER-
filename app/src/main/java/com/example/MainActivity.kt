@@ -81,6 +81,11 @@ import com.example.ui.theme.Surface2
 import com.example.ui.theme.White
 import com.example.ui.vm.AppViewModel
 import com.example.ui.vm.VmFactory
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -94,6 +99,16 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
         )
         val container = (application as SmartWorkerApp).container
+        // Runs again on every return to the foreground, so an app left open
+        // overnight moves to the new day before anything is marked.
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                while (true) {
+                    container.dayClock.refresh()
+                    delay(30_000)
+                }
+            }
+        }
         setContent {
             SmartWorkerTheme {
                 CompositionLocalProvider(LocalAppContainer provides container) {
@@ -175,6 +190,15 @@ fun MainShell(appVm: AppViewModel, factory: VmFactory, snackbarHost: SnackbarHos
     val currentUser by appVm.currentUser.collectAsStateLifecycle()
     val user = currentUser ?: return
 
+    // The only way into the worker form: it must be told whether this is a new
+    // worker or an edit before the screen appears.
+    val formVm: com.example.ui.vm.WorkerFormViewModel = viewModel(factory = factory)
+    fun openWorkerForm(workerId: Long?) {
+        formVm.open(workerId)
+        formEditWorkerId = workerId
+        currentScreen = "worker_form"
+    }
+
     val isTab = currentScreen in listOf("home", "workers", "attendance", "payroll", "more", "quick_mark")
 
     // System back mirrors the on-screen back arrows instead of exiting the app.
@@ -209,13 +233,15 @@ fun MainShell(appVm: AppViewModel, factory: VmFactory, snackbarHost: SnackbarHos
                         vm = viewModel(factory = factory),
                         user = user,
                         onOpenNotifications = { currentScreen = "notifications" },
-                        onQuickAction = { currentScreen = it },
+                        onQuickAction = { destination ->
+                            if (destination == "worker_form") openWorkerForm(null) else currentScreen = destination
+                        },
                     )
                     "workers" -> SmartWorkerWorkersScreen(
                         vm = viewModel(factory = factory),
                         onOpenWorker = { id -> detailWorkerId = id; currentScreen = "worker_details" },
                         isAdmin = user.isAdmin,
-                        onAddWorker = { formEditWorkerId = null; currentScreen = "worker_form" },
+                        onAddWorker = { openWorkerForm(null) },
                     )
                     "attendance" -> SmartWorkerAttendanceScreen(
                         vm = viewModel(factory = factory),
@@ -249,7 +275,7 @@ fun MainShell(appVm: AppViewModel, factory: VmFactory, snackbarHost: SnackbarHos
                         user = user,
                         adminVm = viewModel(factory = factory),
                         onBack = { currentScreen = "workers" },
-                        onEdit = { id -> formEditWorkerId = id; currentScreen = "worker_form" },
+                        onEdit = { id -> openWorkerForm(id) },
                         onOpenReport = { id -> reportWorkerId = id; currentScreen = "worker_report" },
                         onOpenIdCard = { id -> idCardWorkerId = id; currentScreen = "id_card" },
                     )
@@ -258,8 +284,7 @@ fun MainShell(appVm: AppViewModel, factory: VmFactory, snackbarHost: SnackbarHos
                         onBack = { currentScreen = "worker_details" },
                     )
                     "worker_form" -> com.example.screens.WorkerFormScreen(
-                        vm = viewModel(factory = factory),
-                        editWorkerId = formEditWorkerId,
+                        vm = formVm,
                         onBack = {
                             currentScreen = if (formEditWorkerId == null) "workers" else "worker_details"
                         },

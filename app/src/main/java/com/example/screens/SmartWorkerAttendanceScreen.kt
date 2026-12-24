@@ -361,7 +361,7 @@ internal fun AttendanceContent(
  */
 @Composable
 private fun DayStrip(selected: LocalDate, onSelect: (LocalDate) -> Unit) {
-    val today = remember { LocalDate.now() }
+    val today = LocalDate.now()
     val days = remember(selected) { (-5L..3L).map { selected.plusDays(it) } }
     // The window re-centres on each selection, so the selected pill always sits
     // at the same index — scroll it into view or it hides at the right edge.

@@ -51,7 +51,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -92,15 +91,12 @@ import java.time.format.DateTimeFormatter
 @Composable
 fun WorkerFormScreen(
     vm: WorkerFormViewModel,
-    editWorkerId: Long?,
     onBack: () -> Unit,
     onSaved: (String) -> Unit,
 ) {
     val form by vm.form.collectAsStateLifecycle()
     val error by vm.error.collectAsStateLifecycle()
     val departments by vm.departments.collectAsStateLifecycle()
-
-    LaunchedEffect(editWorkerId) { if (editWorkerId != null && editWorkerId > 0) vm.load(editWorkerId) }
 
     Scaffold(
         containerColor = BackgroundColor,

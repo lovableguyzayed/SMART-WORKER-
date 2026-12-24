@@ -1,7 +1,8 @@
 name: UI Screenshots
 
 # Renders the Compose screens to PNG with Roborazzi so the redesign can be
-# reviewed without installing the APK. Run it from the Actions tab, or with
+# reviewed without installing the APK, and runs the integration tests that drive
+# the real screens and database. Run it from the Actions tab, or with
 # `gh workflow run screenshots.yml --ref <branch>`.
 
 on:
@@ -10,9 +11,8 @@ on:
     branches:
       - "claude/**"
     paths:
-      - "app/src/main/java/com/example/ui/**"
-      - "app/src/main/java/com/example/screens/**"
-      - "app/src/test/java/com/example/screenshots/**"
+      - "app/src/main/**"
+      - "app/src/test/**"
       - ".github/workflows/screenshots.yml"
 
 permissions:

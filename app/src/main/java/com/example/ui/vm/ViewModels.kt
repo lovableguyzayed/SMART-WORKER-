@@ -26,6 +26,10 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.YearMonth
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 
 // ─────────────────────────────────────────────────────────────────────────────
 //  Shared factory — hands each ViewModel the AppContainer.
@@ -116,11 +120,10 @@ class DashboardViewModel(private val c: AppContainer) : ViewModel() {
         val attendancePct get() = if (totalWorkers > 0) (present + late) * 100.0 / totalWorkers else 0.0
     }
 
-    private val today = LocalDate.now()
-
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     val state: StateFlow<DashboardState> = combine(
         c.workerRepository.activeWorkers,
-        c.attendanceRepository.recordsOn(today),
+        c.dayClock.today.flatMapLatest { c.attendanceRepository.recordsOn(it) },
     ) { workers, records ->
         val byId = workers.associateBy { it.id }
         val summary = PayrollCalculator.attendanceSummary(records)
@@ -135,8 +138,9 @@ class DashboardViewModel(private val c: AppContainer) : ViewModel() {
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), DashboardState())
 
     /** Upcoming closure days (Flask dashboard parity). */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     val upcomingClosures: StateFlow<List<com.example.data.model.ClosureDay>> =
-        c.catalogRepository.upcomingClosures()
+        c.dayClock.today.flatMapLatest { c.catalogRepository.upcomingClosures(it) }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 }
 
@@ -183,14 +187,20 @@ class WorkersViewModel(private val c: AppContainer) : ViewModel() {
 //  Attendance
 // ─────────────────────────────────────────────────────────────────────────────
 class AttendanceViewModel(private val c: AppContainer) : ViewModel() {
-    private val _date = MutableStateFlow(LocalDate.now())
+    private val _date = MutableStateFlow(c.dayClock.today.value)
     val date: StateFlow<LocalDate> = _date.asStateFlow()
+
+    init {
+        // A new day always starts on today, whatever was selected yesterday.
+        viewModelScope.launch { c.dayClock.today.drop(1).collect { _date.value = it } }
+    }
+
     private val _search = MutableStateFlow("")
     val search: StateFlow<String> = _search.asStateFlow()
 
     fun setDate(d: LocalDate) { _date.value = d }
     fun shiftDate(days: Long) { _date.value = _date.value.plusDays(days) }
-    fun today() { _date.value = LocalDate.now() }
+    fun today() { _date.value = c.dayClock.today.value }
     fun setSearch(q: String) { _search.value = q }
 
     data class Row(val worker: Worker, val record: AttendanceRecord?)
@@ -264,10 +274,10 @@ class PayrollViewModel(private val c: AppContainer) : ViewModel() {
     val rows: StateFlow<List<PayrollRepository.PayrollRow>> = _rows.asStateFlow()
     private val _totals = MutableStateFlow(PayrollRepository.PayrollTotals(0.0, 0.0, 0.0, 0, 0, 0))
     val totals: StateFlow<PayrollRepository.PayrollTotals> = _totals.asStateFlow()
-    private val _loading = MutableStateFlow(false)
+    private val _loading = MutableStateFlow(true)
     val loading: StateFlow<Boolean> = _loading.asStateFlow()
 
-    init { refresh() }
+    private var refreshJob: Job? = null
 
     fun setPeriod(ym: YearMonth) { _period.value = ym; refresh() }
     fun shiftMonth(months: Long) { _period.value = _period.value.plusMonths(months); refresh() }
@@ -279,8 +289,15 @@ class PayrollViewModel(private val c: AppContainer) : ViewModel() {
         refresh()
     }
 
+    /**
+     * Recalculate from the database. The screen calls this every time it opens,
+     * because attendance, advances and rates change on other screens. A newer
+     * request cancels the older one so a slow month can't overwrite the month
+     * now selected.
+     */
     fun refresh() {
-        viewModelScope.launch {
+        refreshJob?.cancel()
+        refreshJob = viewModelScope.launch {
             _loading.value = true
             val (rows, totals) = c.payrollRepository.buildRows(
                 _period.value.monthValue, _period.value.year, _siteId.value,
@@ -316,6 +333,15 @@ class PayrollViewModel(private val c: AppContainer) : ViewModel() {
 class TransactionsViewModel(private val c: AppContainer) : ViewModel() {
     private val _period = MutableStateFlow(YearMonth.now())
     val period: StateFlow<YearMonth> = _period.asStateFlow()
+
+    init {
+        // New entries are dated today; left on last month they would seem to
+        // vanish after saving and get entered twice.
+        viewModelScope.launch {
+            c.dayClock.today.map { YearMonth.from(it) }.distinctUntilChanged().drop(1)
+                .collect { _period.value = it }
+        }
+    }
 
     fun shiftMonth(months: Long) { _period.value = _period.value.plusMonths(months) }
 
@@ -377,6 +403,11 @@ class QuickMarkViewModel(private val c: AppContainer) : ViewModel() {
 
     fun clearMessage() { _message.value = null }
     fun reset() { _state.value = null; _message.value = null }
+
+    init {
+        // A worker looked up yesterday must not be checked in or out today.
+        viewModelScope.launch { c.dayClock.today.drop(1).collect { reset() } }
+    }
 
     fun lookup(actor: User, code: String) {
         viewModelScope.launch {
