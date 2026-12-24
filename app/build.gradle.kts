@@ -25,7 +25,7 @@ val hasReleaseKeystore = keystorePropertiesFile.exists()
 // become versionName ("2.1.0") and versionCode (20100).
 val versionMajor = 2
 val versionMinor = 2
-val versionPatch = 0
+val versionPatch = 1
 
 android {
   namespace = "com.example"
@@ -131,6 +131,8 @@ android {
 // the APK build for reasons unrelated to the code. They run only when asked:
 //   ./gradlew testDebugUnitTest -PincludeScreenshots=true -Proborazzi.test.record=true
 tasks.withType<Test>().configureEach {
+  // Name every test in the log, so a green run shows what actually ran.
+  testLogging { events("passed", "failed", "skipped") }
   if (!project.hasProperty("includeScreenshots")) {
     exclude("com/example/screenshots/**")
     exclude("com/example/integration/**")

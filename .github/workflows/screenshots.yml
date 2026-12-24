@@ -13,6 +13,7 @@ on:
     paths:
       - "app/src/main/**"
       - "app/src/test/**"
+      - "app/build.gradle.kts"
       - ".github/workflows/screenshots.yml"
 
 permissions:
