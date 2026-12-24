@@ -19,6 +19,9 @@ private val SmartWorkerColors =
     onSecondaryContainer = Volt,
     tertiary = Lime,
     onTertiary = OnBright,
+    // AM/PM in the clock picker; Material's default here is pink.
+    tertiaryContainer = SuccessBg,
+    onTertiaryContainer = Lime,
     background = Ink,
     onBackground = OnDark,
     surface = Surface1,

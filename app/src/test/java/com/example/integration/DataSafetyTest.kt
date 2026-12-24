@@ -45,6 +45,10 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.isDialog
+import com.example.data.model.AttendanceRecord
+import com.example.data.model.AttendanceStatus
 
 /**
  * Drives the real screens, ViewModels and Room database through the mistakes
@@ -232,6 +236,53 @@ class DataSafetyTest {
         waitForText("Gaya")
         compose.onAllNodesWithText("Aaya").assertCountEquals(0)
         assertNull(entry()!!.checkOutTime)
+    }
+
+    @Test
+    fun theekKaro_changesTheEntry_andHatao_removesIt() {
+        val id = runBlocking { c.db.workerDao().insert(worker("Zahid Khan", "MA900")) }
+        val cameAt = LocalDate.now().atTime(0, 1)
+        runBlocking {
+            c.db.attendanceDao().upsert(
+                AttendanceRecord(workerId = id, date = LocalDate.now(), status = AttendanceStatus.PRESENT, checkInTime = cameAt),
+            )
+        }
+        startAppAsAdmin()
+        fun entry() = runBlocking { c.attendanceRepository.recordFor(id, LocalDate.now()) }
+        fun inDialog(text: String) = compose.onNode(hasText(text) and hasAnyAncestor(isDialog()))
+        fun openFix() {
+            compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Zahid Khan"))
+            compose.onNodeWithText("Zahid Khan").performClick()
+            waitForText("Theek karo ya hatao (fix / remove)")
+            compose.onNodeWithText("Theek karo ya hatao (fix / remove)").performClick()
+            waitForText("Entry hatao (remove)")
+        }
+
+        waitForText("Quick actions")
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Mark or review"))
+        compose.onNodeWithText("Mark or review").performClick()
+        waitForText("Search worker")
+        waitGone("Quick actions")
+
+        // Through the clock: opening it and pressing OK keeps the same time.
+        openFix()
+        compose.onNodeWithText("Aaya (in)").performClick()
+        waitForText("OK")
+        compose.onNodeWithText("OK").performClick()
+        waitGone("OK")
+        inDialog("Save").performClick()
+        waitForText("Undo")
+        assertEquals(cameAt, entry()!!.checkInTime)
+
+        openFix()
+        inDialog("Absent").performClick()
+        inDialog("Save").performClick()
+        compose.waitUntil(15_000) { entry()!!.status == AttendanceStatus.ABSENT }
+        assertNull(entry()!!.checkInTime)
+
+        openFix()
+        compose.onNodeWithText("Entry hatao (remove)").performClick()
+        compose.waitUntil(15_000) { entry() == null }
     }
 
     // ── No. 17 ─────────────────────────────────────────────────────────────

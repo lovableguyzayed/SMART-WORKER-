@@ -140,7 +140,7 @@ internal fun AttendanceDialog(
 /** Admin correction of the whole day: status, both times, or removing the entry. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun FixEntryDialog(
+internal fun FixEntryDialog(
     worker: Worker,
     record: AttendanceRecord?,
     date: LocalDate,

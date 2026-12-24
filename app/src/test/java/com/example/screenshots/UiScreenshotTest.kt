@@ -70,9 +70,8 @@ import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import androidx.compose.ui.test.isDialog
-import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
 import com.example.screens.AttendanceDialog
+import com.example.screens.FixEntryDialog
 import com.example.ui.SwTimePickerDialog
 import java.time.LocalTime
 
@@ -437,11 +436,10 @@ class UiScreenshotTest {
     private val shiftWorker = worker(1, "Suresh Patil", "MA001")
         .copy(startTime = LocalTime.of(9, 0), endTime = LocalTime.of(18, 0))
 
-    private fun dialogShot(name: String, record: AttendanceRecord?, tap: String? = null) {
+    private fun dialogShot(name: String, record: AttendanceRecord?) {
         compose.setContent {
             SmartWorkerTheme { AttendanceDialog(shiftWorker, record, dialogDate, isAdmin = true, onDismiss = {}, onAction = {}) }
         }
-        if (tap != null) compose.onNodeWithText(tap).performClick()
         compose.onNode(isDialog()).captureRoboImage("build/outputs/roborazzi/$name.png")
     }
 
@@ -452,9 +450,17 @@ class UiScreenshotTest {
     fun haziriInside() = dialogShot("13-haziri-inside", record(1, AttendanceStatus.LATE, 9, late = 24))
 
     @Test
-    fun haziriFix() = dialogShot(
-        "14-haziri-fix", record(1, AttendanceStatus.LATE, 9, late = 24), tap = "Theek karo ya hatao (fix / remove)",
-    )
+    fun haziriFix() {
+        compose.setContent {
+            SmartWorkerTheme {
+                FixEntryDialog(
+                    shiftWorker, record(1, AttendanceStatus.LATE, 9, late = 24), dialogDate,
+                    onDismiss = {}, onAction = {},
+                )
+            }
+        }
+        compose.onNode(isDialog()).captureRoboImage("build/outputs/roborazzi/14-haziri-fix.png")
+    }
 
     @Test
     fun timePicker() {
