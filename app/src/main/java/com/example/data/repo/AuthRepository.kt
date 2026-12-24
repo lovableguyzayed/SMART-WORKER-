@@ -1,7 +1,10 @@
 package com.example.data.repo
 
 import android.content.Context
+import androidx.room.withTransaction
 import com.example.data.db.AppDatabase
+import com.example.data.model.CompanySetting
+import com.example.data.model.Department
 import com.example.data.model.Roles
 import com.example.data.model.User
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -17,6 +20,8 @@ import java.security.SecureRandom
 class AuthRepository(private val db: AppDatabase, context: Context) {
 
     private val prefs = context.getSharedPreferences("session", Context.MODE_PRIVATE)
+
+    val userCount = db.userDao().countFlow()
 
     private val _currentUser = MutableStateFlow<User?>(null)
     val currentUser: StateFlow<User?> = _currentUser
@@ -53,6 +58,80 @@ class AuthRepository(private val db: AppDatabase, context: Context) {
         _currentUser.value = null
     }
 
+    // ── The owner's own password ───────────────────────────────────────────
+
+    sealed interface PasswordResult {
+        /** [recoveryCode] is shown once, for the owner to write down; null for attendance users. */
+        data class Ok(val recoveryCode: String?) : PasswordResult
+        data class Error(val message: String) : PasswordResult
+    }
+
+    /** First run: the owner's account, their company name and the usual departments. */
+    suspend fun createOwner(company: String, fullName: String, username: String, password: String): PasswordResult {
+        if (fullName.isBlank() || username.isBlank()) return PasswordResult.Error("Naam aur username dono bharo.")
+        passwordProblem(password)?.let { return PasswordResult.Error(it) }
+        val created = db.withTransaction {
+            if (db.userDao().count() > 0) return@withTransaction false
+            db.userDao().upsert(
+                User(
+                    username = username.trim(), fullName = fullName.trim(),
+                    passwordHash = hashPassword(password), role = Roles.ADMIN,
+                ),
+            )
+            db.companyDao().upsert(CompanySetting(name = company.trim().ifBlank { "SmartWorker" }))
+            for (d in listOf("Masonry", "Electrical", "Carpentry", "Plumbing", "Painting", "Steel Fixing", "Helper")) {
+                db.departmentDao().upsert(Department(name = d))
+            }
+            true
+        }
+        if (!created) return PasswordResult.Error("Account pehle se bana hua hai.")
+        login(username, password)
+        return PasswordResult.Ok(newRecoveryCode())
+    }
+
+    /**
+     * Change the signed-in user's password. [current] may be null only while
+     * they still have a published default password, which proves nothing.
+     */
+    suspend fun changeOwnPassword(current: String?, new: String, fullName: String? = null): PasswordResult {
+        val user = _currentUser.value?.let { db.userDao().findById(it.id) }
+            ?: return PasswordResult.Error("Pehle login karo.")
+        val proven = if (current == null) usesPublicPassword(user) else verifyPassword(current, user.passwordHash)
+        if (!proven) return PasswordResult.Error("Purana password galat hai.")
+        passwordProblem(new)?.let { return PasswordResult.Error(it) }
+        val updated = user.copy(
+            passwordHash = hashPassword(new),
+            fullName = fullName?.trim()?.ifBlank { null } ?: user.fullName,
+        )
+        db.userDao().upsert(updated)
+        val code = if (user.role == Roles.ADMIN) newRecoveryCode() else null
+        _currentUser.value = updated
+        return PasswordResult.Ok(code)
+    }
+
+    /** Forgotten password. Signs the owner in and replaces the code, so each code works once. */
+    suspend fun resetWithRecoveryCode(code: String, new: String): PasswordResult {
+        val stored = recoveryHash ?: return PasswordResult.Error("Is phone par recovery code nahi bana hai.")
+        if (!verifyPassword(normaliseCode(code), stored)) return PasswordResult.Error("Recovery code galat hai.")
+        passwordProblem(new)?.let { return PasswordResult.Error(it) }
+        val owner = db.userDao().owner() ?: return PasswordResult.Error("Malik ka account nahi mila.")
+        db.userDao().upsert(owner.copy(passwordHash = hashPassword(new)))
+        login(owner.username, new)
+        return PasswordResult.Ok(newRecoveryCode())
+    }
+
+    /** Travels with a backup, so the code written down still works on a new phone. */
+    var recoveryHash: String?
+        get() = prefs.getString(KEY_RECOVERY, null)
+        set(value) = prefs.edit().putString(KEY_RECOVERY, value).apply()
+
+    private fun newRecoveryCode(): String {
+        val random = SecureRandom()
+        val code = String(CharArray(10) { CODE_LETTERS[random.nextInt(CODE_LETTERS.length)] })
+        recoveryHash = hashPassword(code)
+        return code.chunked(5).joinToString("-")
+    }
+
     suspend fun refreshCurrentUser() {
         val id = _currentUser.value?.id ?: return
         _currentUser.value = db.userDao().findById(id)
@@ -74,6 +153,7 @@ class AuthRepository(private val db: AppDatabase, context: Context) {
         if (clash != null && clash.id != existingId) return "Username already exists."
         val existing = existingId?.let { db.userDao().findById(it) }
         if (existing == null && password.isNullOrBlank()) return "Password is required for a new user."
+        if (!password.isNullOrBlank()) passwordProblem(password)?.let { return it }
 
         val user = (existing ?: User(
             username = trimmed,
@@ -103,6 +183,23 @@ class AuthRepository(private val db: AppDatabase, context: Context) {
 
     companion object {
         private const val KEY_USER_ID = "user_id"
+        private const val KEY_RECOVERY = "recovery_hash"
+
+        /** No 0/O or 1/I/L: the code is copied by hand. */
+        private const val CODE_LETTERS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+
+        /** Printed in earlier versions of the app and its public source. */
+        private val PUBLIC_PASSWORDS = listOf("admin123", "super123", "suresh123")
+
+        fun usesPublicPassword(user: User): Boolean = PUBLIC_PASSWORDS.any { verifyPassword(it, user.passwordHash) }
+
+        fun passwordProblem(password: String): String? = when {
+            password.length < 6 -> "Password kam se kam 6 akshar ka rakho."
+            password in PUBLIC_PASSWORDS -> "Ye password sabko pata hai. Doosra chuno."
+            else -> null
+        }
+
+        private fun normaliseCode(code: String) = code.uppercase().filter { it.isLetterOrDigit() }
 
         fun hashPassword(password: String): String {
             val salt = ByteArray(16).also { SecureRandom().nextBytes(it) }

@@ -68,6 +68,9 @@ class AttendanceRepository(
         markedVia: String = "manual",
     ): MarkResult = db.withTransaction {
         val assignments = db.assignmentDao().forWorkerOnce(worker.id)
+        if (!WorkerRepository.inScope(actor, assignments, date)) {
+            return@withTransaction MarkResult.Denied("${worker.fullName} is not on your site.")
+        }
         val closure = PayrollCalculator.closureForWorkerOnDate(db.closureDao().onDate(date), assignments, date)
         if (closure != null && !closure.allowAttendance) {
             return@withTransaction MarkResult.Denied(
@@ -153,7 +156,7 @@ class AttendanceRepository(
         if (at <= cameAt) return Outcome.No("Leaving time must be after ${cameAt.clock()}.")
 
         val record = working(worker, base, existing.status, cameAt, at)
-        return Outcome.Yes(record, "${worker.fullName}: out at ${at.clock()}." + payNote(worker, record))
+        return Outcome.Yes(record, "${worker.fullName}: out at ${at.clock()}." + if (actor.isAdmin) payNote(worker, record) else "")
     }
 
     private fun setStatus(actor: User, worker: Worker, base: AttendanceRecord, status: String): Outcome {

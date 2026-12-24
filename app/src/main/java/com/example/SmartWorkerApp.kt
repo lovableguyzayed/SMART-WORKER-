@@ -17,7 +17,6 @@ class SmartWorkerApp : Application() {
         container = AppContainer(this)
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         scope.launch {
-            container.seedIfEmpty()
             container.authRepository.restoreSession()
         }
         // Background cloud replication (no-op until Supabase keys are configured).

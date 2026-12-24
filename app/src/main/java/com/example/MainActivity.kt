@@ -86,6 +86,15 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import com.example.data.repo.AuthRepository
+import com.example.screens.BackupDialogs
+import com.example.screens.BackupScreen
+import com.example.screens.NewPasswordScreen
+import com.example.screens.RecoveryCodeDialog
+import com.example.screens.SetupScreen
+import com.example.screens.rememberBackupPicker
+import com.example.ui.theme.Ink
+import com.example.ui.vm.DataViewModel
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -136,11 +145,28 @@ fun AppRoot(appVm: AppViewModel, factory: VmFactory) {
         }
     }
 
-    if (currentUser == null) {
-        LoginScreen(appVm)
-    } else {
-        MainShell(appVm, factory, snackbarHost)
+    val hasAccount by appVm.hasAccount.collectAsStateLifecycle()
+    val recoveryCode by appVm.recoveryCode.collectAsStateLifecycle()
+    val dataVm: DataViewModel = viewModel(factory = factory)
+    val user = currentUser
+    val publicPassword = remember(user?.passwordHash) { user != null && AuthRepository.usesPublicPassword(user) }
+
+    when {
+        hasAccount == null -> Box(Modifier.fillMaxSize().background(Ink))
+        hasAccount == false -> SetupScreen(
+            onCreate = appVm::createOwner,
+            onRestore = rememberBackupPicker(dataVm::choose),
+        )
+        user == null -> LoginScreen(appVm)
+        publicPassword -> NewPasswordScreen(
+            name = user.fullName,
+            onSave = { name, password, onResult -> appVm.changePassword(null, password, name, onResult) },
+            onLogout = appVm::logout,
+        )
+        else -> MainShell(appVm, factory, snackbarHost)
     }
+    BackupDialogs(dataVm)
+    recoveryCode?.let { RecoveryCodeDialog(it, appVm::recoveryCodeNoted) }
 }
 
 /**
@@ -178,9 +204,15 @@ private fun UpdateGate() {
     }
 }
 
+/** Money, records and settings: the owner's side of the app. */
+private val ADMIN_SCREENS = setOf(
+    "payroll", "payslip", "transactions", "worker_form", "worker_report", "id_card", "assignments", "manage",
+    "closures", "attendance_users", "company_settings", "reports", "notifications", "backup",
+)
+
 @Composable
 fun MainShell(appVm: AppViewModel, factory: VmFactory, snackbarHost: SnackbarHostState) {
-    var currentScreen by remember { mutableStateOf("home") }
+    var requestedScreen by remember { mutableStateOf("home") }
     var detailWorkerId by remember { mutableStateOf<Long?>(null) }
     var payslipWorkerId by remember { mutableStateOf<Long?>(null) }
     var payslipPeriod by remember { mutableStateOf(java.time.YearMonth.now()) }
@@ -189,6 +221,8 @@ fun MainShell(appVm: AppViewModel, factory: VmFactory, snackbarHost: SnackbarHos
     var idCardWorkerId by remember { mutableStateOf<Long?>(null) }
     val currentUser by appVm.currentUser.collectAsStateLifecycle()
     val user = currentUser ?: return
+    // One gate for every way in: no button can lead an attendance user to pay or settings.
+    val currentScreen = if (!user.isAdmin && requestedScreen in ADMIN_SCREENS) "home" else requestedScreen
 
     // The only way into the worker form: it must be told whether this is a new
     // worker or an edit before the screen appears.
@@ -196,21 +230,21 @@ fun MainShell(appVm: AppViewModel, factory: VmFactory, snackbarHost: SnackbarHos
     fun openWorkerForm(workerId: Long?) {
         formVm.open(workerId)
         formEditWorkerId = workerId
-        currentScreen = "worker_form"
+        requestedScreen = "worker_form"
     }
 
     val isTab = currentScreen in listOf("home", "workers", "attendance", "payroll", "more", "quick_mark")
 
     // System back mirrors the on-screen back arrows instead of exiting the app.
     androidx.activity.compose.BackHandler(enabled = !isTab || currentScreen != "home") {
-        currentScreen = when (currentScreen) {
+        requestedScreen = when (currentScreen) {
             "worker_details" -> "workers"
             "worker_form" -> if (formEditWorkerId == null) "workers" else "worker_details"
             "worker_report" -> if (detailWorkerId != null) "worker_details" else "reports"
             "id_card" -> "worker_details"
             "payslip" -> "payroll"
             "quick_mark" -> "attendance"
-            "transactions", "manage", "closures", "attendance_users", "company_settings", "reports", "assignments" -> "more"
+            "transactions", "manage", "closures", "attendance_users", "company_settings", "reports", "assignments", "backup" -> "more"
             "notifications" -> "home"
             else -> "home"
         }
@@ -218,7 +252,7 @@ fun MainShell(appVm: AppViewModel, factory: VmFactory, snackbarHost: SnackbarHos
 
     Scaffold(
         bottomBar = {
-            if (isTab) UnifiedBottomNavBar(currentScreen) { currentScreen = it }
+            if (isTab) UnifiedBottomNavBar(currentScreen, showPayroll = user.isAdmin) { requestedScreen = it }
         },
         snackbarHost = { SnackbarHost(snackbarHost) },
     ) { padding ->
@@ -232,21 +266,21 @@ fun MainShell(appVm: AppViewModel, factory: VmFactory, snackbarHost: SnackbarHos
                     "home" -> HomeScreen(
                         vm = viewModel(factory = factory),
                         user = user,
-                        onOpenNotifications = { currentScreen = "notifications" },
+                        onOpenNotifications = { requestedScreen = "notifications" },
                         onQuickAction = { destination ->
-                            if (destination == "worker_form") openWorkerForm(null) else currentScreen = destination
+                            if (destination == "worker_form") openWorkerForm(null) else requestedScreen = destination
                         },
                     )
                     "workers" -> SmartWorkerWorkersScreen(
                         vm = viewModel(factory = factory),
-                        onOpenWorker = { id -> detailWorkerId = id; currentScreen = "worker_details" },
+                        onOpenWorker = { id -> detailWorkerId = id; requestedScreen = "worker_details" },
                         isAdmin = user.isAdmin,
                         onAddWorker = { openWorkerForm(null) },
                     )
                     "attendance" -> SmartWorkerAttendanceScreen(
                         vm = viewModel(factory = factory),
                         user = user,
-                        onOpenQuickMark = { currentScreen = "quick_mark" },
+                        onOpenQuickMark = { requestedScreen = "quick_mark" },
                     )
                     "payroll" -> SmartWorkerPayrollScreen(
                         vm = viewModel(factory = factory),
@@ -254,93 +288,94 @@ fun MainShell(appVm: AppViewModel, factory: VmFactory, snackbarHost: SnackbarHos
                         onOpenPayslip = { workerId, period ->
                             payslipWorkerId = workerId
                             payslipPeriod = period
-                            currentScreen = "payslip"
+                            requestedScreen = "payslip"
                         },
                     )
                     "more" -> SmartWorkerMoreScreen(
                         appVm = appVm,
-                        onNavigate = { destination -> currentScreen = destination },
+                        onNavigate = { destination -> requestedScreen = destination },
                         onLogout = { appVm.logout() },
                     )
+                    "backup" -> BackupScreen(vm = viewModel(factory = factory), onBack = { requestedScreen = "more" })
                     "transactions" -> TransactionsScreen(
                         vm = viewModel(factory = factory),
-                        onBack = { currentScreen = "more" },
+                        onBack = { requestedScreen = "more" },
                     )
                     "notifications" -> NotificationsScreen(
                         vm = viewModel(factory = factory),
-                        onBack = { currentScreen = "home" },
+                        onBack = { requestedScreen = "home" },
                     )
                     "worker_details" -> SmartWorkerWorkerDetailsScreen(
                         workerId = detailWorkerId ?: 0L,
                         user = user,
                         adminVm = viewModel(factory = factory),
-                        onBack = { currentScreen = "workers" },
+                        onBack = { requestedScreen = "workers" },
                         onEdit = { id -> openWorkerForm(id) },
-                        onOpenReport = { id -> reportWorkerId = id; currentScreen = "worker_report" },
-                        onOpenIdCard = { id -> idCardWorkerId = id; currentScreen = "id_card" },
+                        onOpenReport = { id -> reportWorkerId = id; requestedScreen = "worker_report" },
+                        onOpenIdCard = { id -> idCardWorkerId = id; requestedScreen = "id_card" },
                     )
                     "id_card" -> com.example.screens.IdCardScreen(
                         workerId = idCardWorkerId ?: 0L,
-                        onBack = { currentScreen = "worker_details" },
+                        onBack = { requestedScreen = "worker_details" },
                     )
                     "worker_form" -> com.example.screens.WorkerFormScreen(
                         vm = formVm,
                         onBack = {
-                            currentScreen = if (formEditWorkerId == null) "workers" else "worker_details"
+                            requestedScreen = if (formEditWorkerId == null) "workers" else "worker_details"
                         },
                         onSaved = { message ->
                             appVm.showMessage(message)
-                            currentScreen = if (formEditWorkerId == null) "workers" else "worker_details"
+                            requestedScreen = if (formEditWorkerId == null) "workers" else "worker_details"
                         },
                     )
                     "worker_report" -> com.example.screens.WorkerReportScreen(
                         vm = viewModel(factory = factory),
                         workerId = reportWorkerId ?: 0L,
-                        onBack = { currentScreen = if (detailWorkerId != null) "worker_details" else "reports" },
+                        onBack = { requestedScreen = if (detailWorkerId != null) "worker_details" else "reports" },
                     )
                     "assignments" -> com.example.screens.AssignmentsScreen(
                         vm = viewModel(factory = factory),
-                        onBack = { currentScreen = "more" },
+                        onBack = { requestedScreen = "more" },
                     )
                     "manage" -> com.example.screens.ManageScreen(
                         vm = viewModel(factory = factory),
-                        onBack = { currentScreen = "more" },
+                        onBack = { requestedScreen = "more" },
                     )
                     "closures" -> com.example.screens.ClosuresScreen(
                         vm = viewModel(factory = factory),
-                        onBack = { currentScreen = "more" },
+                        onBack = { requestedScreen = "more" },
                     )
                     "attendance_users" -> com.example.screens.AttendanceUsersScreen(
                         vm = viewModel(factory = factory),
-                        onBack = { currentScreen = "more" },
+                        onBack = { requestedScreen = "more" },
                     )
                     "company_settings" -> com.example.screens.CompanySettingsScreen(
                         vm = viewModel(factory = factory),
-                        onBack = { currentScreen = "more" },
+                        onBack = { requestedScreen = "more" },
                     )
                     "reports" -> com.example.screens.ReportsScreen(
-                        onBack = { currentScreen = "more" },
+                        onBack = { requestedScreen = "more" },
                         onOpenWorkerReport = { id ->
                             detailWorkerId = null
                             reportWorkerId = id
-                            currentScreen = "worker_report"
+                            requestedScreen = "worker_report"
                         },
                     )
                     "missing_checkout" -> com.example.screens.MissingCheckoutScreen(
                         vm = viewModel(factory = factory),
                         user = user,
-                        onBack = { currentScreen = "home" },
+                        onBack = { requestedScreen = "home" },
                     )
                     "quick_mark" -> com.example.screens.QuickMarkScreen(
                         vm = viewModel(factory = factory),
                         user = user,
-                        onBack = { currentScreen = "attendance" },
+                        onBack = { requestedScreen = "attendance" },
                     )
                     "payslip" -> com.example.screens.PayslipScreen(
                         vm = viewModel(factory = factory),
                         workerId = payslipWorkerId ?: 0L,
                         period = payslipPeriod,
-                        onBack = { currentScreen = "payroll" },
+                        onBack = { requestedScreen = "payroll" },
                     )
                 }
             }
@@ -349,7 +384,7 @@ fun MainShell(appVm: AppViewModel, factory: VmFactory, snackbarHost: SnackbarHos
 }
 
 @Composable
-fun UnifiedBottomNavBar(currentTab: String, onTabSelected: (String) -> Unit) {
+fun UnifiedBottomNavBar(currentTab: String, showPayroll: Boolean, onTabSelected: (String) -> Unit) {
     // Floating dark pill. The selected tab expands into a bright capsule that
     // carries its label; the others stay as quiet icons, and Scan sits on the
     // right as the hero action.
@@ -373,7 +408,9 @@ fun UnifiedBottomNavBar(currentTab: String, onTabSelected: (String) -> Unit) {
             ) {
                 NavTab(Icons.Filled.Home, "Home", currentTab == "home") { onTabSelected("home") }
                 NavTab(Icons.Filled.Groups, "Workers", currentTab == "workers") { onTabSelected("workers") }
-                NavTab(Icons.Filled.Payments, "Payroll", currentTab == "payroll") { onTabSelected("payroll") }
+                if (showPayroll) {
+                    NavTab(Icons.Filled.Payments, "Payroll", currentTab == "payroll") { onTabSelected("payroll") }
+                }
                 NavTab(Icons.Filled.MoreHoriz, "More", currentTab == "more") { onTabSelected("more") }
                 Spacer(Modifier.width(4.dp))
                 ScanFab(currentTab == "quick_mark") { onTabSelected("quick_mark") }

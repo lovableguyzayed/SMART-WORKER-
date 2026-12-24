@@ -149,6 +149,7 @@ fun SmartWorkerWorkerDetailsScreen(
         initialValue = null, workerId, worker, recentAttendance, recentTxns,
     ) {
         val target = worker ?: return@produceState
+        if (!user.isAdmin) return@produceState
         val ym = YearMonth.now()
         value = runCatching { container.payrollRepository.slip(target, ym.monthValue, ym.year) }.getOrNull()
     }
@@ -384,7 +385,7 @@ internal fun WorkerDetailsContent(
             }
 
             // This month's attendance + leave ledger (web app parity).
-            slip?.let { s ->
+            slip?.takeIf { user.isAdmin }?.let { s ->
                 item {
                     DetailsSection("Attendance Summary — ${YearMonth.now().format(DateTimeFormatter.ofPattern("MMMM yyyy"))}") {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -411,8 +412,8 @@ internal fun WorkerDetailsContent(
             }
 
             item { InfoCard("Personal Information", workerInfoRows(w)) }
-            item { InfoCard("Work Information", jobRows(w)) }
-            item { InfoCard("Payment Information", paymentRows(w)) }
+            item { InfoCard("Work Information", jobRows(w, showPay = user.isAdmin)) }
+            if (user.isAdmin) item { InfoCard("Payment Information", paymentRows(w)) }
 
             // Assignments (current + history)
             item {
@@ -465,7 +466,7 @@ internal fun WorkerDetailsContent(
             }
 
             // Modification / promotion history (permanent audit log)
-            if (modifications.isNotEmpty()) {
+            if (user.isAdmin && modifications.isNotEmpty()) {
                 item {
                     DetailsSection("Change History") {
                         modifications.take(15).forEach { m ->
@@ -512,7 +513,7 @@ internal fun WorkerDetailsContent(
                 }
             }
 
-            if (recentTxns.isNotEmpty()) {
+            if (user.isAdmin && recentTxns.isNotEmpty()) {
                 item {
                     DetailsSection("Recent Transactions") {
                         recentTxns.forEach { t -> TxnMiniRow(t, dateFmt) }
@@ -833,21 +834,23 @@ private fun workerInfoRows(w: Worker): List<Pair<String, String>> = listOf(
     "Status" to if (w.status == "active") "Active" else "Inactive",
 )
 
-private fun jobRows(w: Worker): List<Pair<String, String>> {
+private fun jobRows(w: Worker, showPay: Boolean): List<Pair<String, String>> {
     val rate = when (w.payType) {
         PayTypes.DAILY -> "₹${w.dailyRate?.toInt() ?: 0} / day"
         PayTypes.MONTHLY -> "₹${w.monthlySalary?.toInt() ?: 0} / month"
         PayTypes.HOURLY -> "₹${w.hourlyRate?.toInt() ?: 0} / hour"
         else -> "₹${w.projectRate?.toInt() ?: 0} / project"
     }
-    return listOf(
-        "Work Type" to w.employeeType,
-        "Position" to w.position,
-        "Pay Type" to w.payType.replaceFirstChar { it.uppercase() },
-        "Pay Rate" to rate,
-        "Joining Date" to w.joinDate.format(DateTimeFormatter.ofPattern("dd MMM yyyy")),
-        "Overtime" to if (w.overtimeEnabled) "Enabled" else "Disabled",
-    )
+    return buildList {
+        add("Work Type" to w.employeeType)
+        add("Position" to w.position)
+        if (showPay) {
+            add("Pay Type" to w.payType.replaceFirstChar { it.uppercase() })
+            add("Pay Rate" to rate)
+        }
+        add("Joining Date" to w.joinDate.format(DateTimeFormatter.ofPattern("dd MMM yyyy")))
+        if (showPay) add("Overtime" to if (w.overtimeEnabled) "Enabled" else "Disabled")
+    }
 }
 
 @Composable

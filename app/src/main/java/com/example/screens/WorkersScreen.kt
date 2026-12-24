@@ -205,7 +205,7 @@ internal fun WorkersContent(
             } else {
                 items(workers, key = { it.id }) { worker ->
                     Box(Modifier.padding(horizontal = 16.dp)) {
-                        WorkerCard(worker) { onOpenWorker(worker.id) }
+                        WorkerCard(worker, showRate = isAdmin) { onOpenWorker(worker.id) }
                     }
                 }
             }
@@ -275,7 +275,7 @@ private fun FilterPill(label: String, count: Int, selected: Boolean, onClick: ()
 }
 
 @Composable
-private fun WorkerCard(worker: Worker, onClick: () -> Unit) {
+private fun WorkerCard(worker: Worker, showRate: Boolean, onClick: () -> Unit) {
     val accent = accentFor(worker.workerCode.ifBlank { worker.fullName })
     val active = worker.status == "active"
     SwCard(Modifier.fillMaxWidth(), onClick = onClick) {
@@ -339,13 +339,15 @@ private fun WorkerCard(worker: Worker, onClick: () -> Unit) {
                         )
                     }
                 }
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    payRateLabel(worker),
-                    style = SwType.Title.copy(fontSize = 14.sp),
-                    color = if (active) Lime else OnDarkFaint,
-                    maxLines = 1,
-                )
+                if (showRate) {
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        payRateLabel(worker),
+                        style = SwType.Title.copy(fontSize = 14.sp),
+                        color = if (active) Lime else OnDarkFaint,
+                        maxLines = 1,
+                    )
+                }
             }
 
             Spacer(Modifier.height(12.dp))

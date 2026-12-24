@@ -52,6 +52,13 @@ import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.isDialog
 import com.example.data.model.AttendanceRecord
 import com.example.data.model.AttendanceStatus
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
+import com.example.data.model.Roles
+import com.example.data.model.User
+import com.example.data.repo.AuthRepository
 
 /**
  * Drives the real screens, ViewModels and Room database through the mistakes
@@ -143,11 +150,14 @@ class DataSafetyTest {
 
     // ── Through the real app ───────────────────────────────────────────────
 
+    /** An owner who is signed in, and the eight demo workers. */
+    private fun addDemo() = runBlocking {
+        c.authRepository.createOwner("Malik & Sons", "Malik", "malik", "pakka99")
+        assertNull(c.demoData.add())
+    }
+
     private fun startAppAsAdmin() {
-        runBlocking {
-            c.seedIfEmpty()
-            c.authRepository.login("admin", "admin123")
-        }
+        if (workers().isEmpty()) addDemo()
         val appVm = AppViewModel(c)
         val factory = VmFactory(c)
         compose.setContent {
@@ -207,6 +217,7 @@ class DataSafetyTest {
 
     @Test
     fun aaya_thenUndo_thenAaya_offersGayaNext() {
+        addDemo()
         val id = runBlocking { c.db.workerDao().insert(worker("Zahid Khan", "MA900")) }
         startAppAsAdmin()
         fun entry() = runBlocking { c.attendanceRepository.recordFor(id, LocalDate.now()) }
@@ -243,6 +254,7 @@ class DataSafetyTest {
 
     @Test
     fun theekKaro_changesTheEntry_andHatao_removesIt() {
+        addDemo()
         val id = runBlocking { c.db.workerDao().insert(worker("Zahid Khan", "MA900")) }
         val cameAt = LocalDate.now().atTime(0, 1)
         runBlocking {
@@ -392,5 +404,94 @@ class DataSafetyTest {
 
         tapIcon("Payroll")
         waitForText(after)
+    }
+
+    // ── No. 1, 2 and 10, through the real app ──────────────────────────────
+
+    private fun showApp() {
+        val appVm = AppViewModel(c)
+        val factory = VmFactory(c)
+        compose.setContent {
+            SmartWorkerTheme {
+                CompositionLocalProvider(LocalAppContainer provides c) { AppRoot(appVm, factory) }
+            }
+        }
+    }
+
+    private fun type(label: String, text: String) =
+        compose.onNode(hasText(label) and hasSetTextAction()).performScrollTo().performTextInput(text)
+
+    @Test
+    fun firstOpening_asksForAnAccount_thenShowsTheCodeOnce() {
+        showApp()
+        waitForText("Shuru karte hain")
+        type("Company ka naam", "Malik & Sons")
+        type("Aapka naam", "Malik")
+        type("Username", "malik")
+        type("Password", "pakka99")
+        type("Password dobara", "alag999")
+        compose.onNodeWithText("Account banao").performScrollTo().performClick()
+        waitForText("Dono password ek jaise nahi hain.")
+        compose.onNode(hasText("Password dobara") and hasSetTextAction()).performTextReplacement("pakka99")
+        compose.onNodeWithText("Account banao").performScrollTo().performClick()
+
+        waitForText("Likh liya")
+        compose.onNodeWithText("Likh liya").performClick()
+        waitForText("Quick actions")
+        waitGone("Likh liya")
+        assertEquals(0, workers().size)
+    }
+
+    @Test
+    fun anOldInstall_mustReplaceThePublicPassword_andKeepsItsData() {
+        runBlocking {
+            c.db.workerDao().insert(worker("Zahid Khan", "MA900"))
+            c.db.userDao().upsert(
+                User(
+                    username = "admin", fullName = "Ramesh Kumar", role = Roles.ADMIN,
+                    passwordHash = AuthRepository.hashPassword("admin123"),
+                ),
+            )
+            c.authRepository.login("admin", "admin123")
+        }
+        showApp()
+        waitForText("Apna password rakho")
+        compose.onAllNodesWithText("Quick actions").assertCountEquals(0)
+        type("Naya password", "pakka99")
+        type("Password dobara", "pakka99")
+        compose.onNodeWithText("Password badlo").performScrollTo().performClick()
+        waitForText("Likh liya")
+        compose.onNodeWithText("Likh liya").performClick()
+        waitForText("Quick actions")
+        assertEquals(listOf("Zahid Khan"), workers().map { it.fullName })
+    }
+
+    @Test
+    fun attendanceUser_seesNoMoneyAnywhere() {
+        addDemo()
+        runBlocking {
+            val site = c.db.siteDao().allOnce().first { it.name == "Green Valley Tower" }.id
+            assertNull(c.authRepository.saveAttendanceUser(null, "munshi", "Munshi", null, "haziri99", listOf(site), emptyList()))
+            c.db.workerDao().insert(worker("Zahid Khan", "MA900")) // on no site
+            c.authRepository.login("munshi", "haziri99")
+        }
+        fun noMoney() = compose.onAllNodes(hasText("₹", substring = true)).assertCountEquals(0)
+        showApp()
+        waitForText("Quick actions")
+        compose.onAllNodesWithContentDescription("Payroll").assertCountEquals(0)
+        noMoney()
+
+        tapIcon("Workers")
+        waitForText("Arun Kumar")
+        waitGone("Quick actions")
+        noMoney()
+        compose.onAllNodesWithText("Zahid Khan").assertCountEquals(0)
+
+        compose.onNodeWithText("Arun Kumar").performClick()
+        waitForText("Worker Details")
+        waitForText("Work Information")
+        noMoney()
+        compose.onAllNodesWithText("Pay Rate").assertCountEquals(0)
+        compose.onAllNodesWithText("Payment Information").assertCountEquals(0)
     }
 }

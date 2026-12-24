@@ -285,7 +285,8 @@ fun AttendanceUsersScreen(
             Column(Modifier.padding(padding)) {
                 EmptyState(
                     Icons.Filled.ManageAccounts, "No attendance users",
-                    "Attendance users can mark check-ins/outs for workers on their assigned sites or projects only.",
+                    "Attendance users can mark check-ins/outs for workers on their assigned sites or projects only. " +
+                        "Ye login sirf isi phone par chalta hai.",
                 )
             }
         } else {
@@ -294,6 +295,13 @@ fun AttendanceUsersScreen(
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                item {
+                    Text(
+                        "Ye login sirf isi phone par chalte hain. Doosre phone par alag data banega, yahan nahi judega. " +
+                            "In logon ko salary aur payroll nahi dikhta.",
+                        fontSize = 13.sp, color = TextSecondary,
+                    )
+                }
                 items(users, key = { it.id }) { u ->
                     Card(
                         modifier = Modifier.fillMaxWidth(),

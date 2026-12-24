@@ -26,15 +26,19 @@ APKs land in `app/build/outputs/apk/`.
   (or `KEYSTORE_PATH`) plus `STORE_PASSWORD` and `KEY_PASSWORD` env vars.
   Without them, `assembleRelease` still succeeds using debug signing.
 
-## First Login (seeded demo data)
+## First launch
 
-| Role | Username | Password |
-|---|---|---|
-| Administrator | `admin` | `admin123` |
-| Attendance user | `suresh` | `suresh123` |
+The app starts empty and asks the owner to create their own account, or to bring
+back a backup file. It then shows a recovery code once; that code is the only way
+in after a forgotten password. There is no built-in login.
 
-The database seeds 8 demo workers, sites, projects, departments and 14 days of
-attendance on first launch so every screen is populated.
+Eight invented workers can be added and removed from **More → Backup → Demo data**.
+
+## Where the data lives
+
+Everything is in a Room database on that one phone. Logins, attendance and payroll
+are not shared between phones. **More → Backup** saves the whole app (all records
+and photos, salaries included, not encrypted) to one zip file and restores it.
 
 ## Cloud sync (optional)
 

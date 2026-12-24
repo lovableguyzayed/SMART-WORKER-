@@ -38,6 +38,15 @@ interface UserDao {
     @Query("SELECT COUNT(*) FROM users")
     suspend fun count(): Int
 
+    @Query("SELECT COUNT(*) FROM users")
+    fun countFlow(): Flow<Int>
+
+    @Query("SELECT * FROM users WHERE role = 'admin' AND status = 'active' ORDER BY id LIMIT 1")
+    suspend fun owner(): User?
+
+    @Query("SELECT * FROM users")
+    suspend fun allOnce(): List<User>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(user: User): Long
 
@@ -49,6 +58,9 @@ interface UserDao {
 interface CompanyDao {
     @Query("SELECT * FROM company_settings WHERE id = 1")
     fun settings(): Flow<CompanySetting?>
+
+    @Query("SELECT * FROM company_settings WHERE id = 1")
+    suspend fun once(): CompanySetting?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(setting: CompanySetting)
@@ -115,6 +127,9 @@ interface AttendanceDao {
 
     @Query("SELECT * FROM attendance_records WHERE date BETWEEN :start AND :end")
     suspend fun betweenDates(start: LocalDate, end: LocalDate): List<AttendanceRecord>
+
+    @Query("SELECT COUNT(*) FROM attendance_records WHERE siteId = :siteId")
+    suspend fun countAtSite(siteId: Long): Int
 
     /** Came on a past day but no leaving time was recorded. */
     @Query(
@@ -215,6 +230,9 @@ interface TransactionDao {
 interface SiteDao {
     @Query("SELECT * FROM sites ORDER BY name")
     fun all(): Flow<List<Site>>
+
+    @Query("SELECT * FROM sites")
+    suspend fun allOnce(): List<Site>
 
     @Query("SELECT * FROM sites WHERE status = 'active' ORDER BY name")
     fun active(): Flow<List<Site>>

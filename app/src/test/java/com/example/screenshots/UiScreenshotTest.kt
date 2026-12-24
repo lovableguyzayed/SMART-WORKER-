@@ -77,6 +77,11 @@ import com.example.screens.WorkerPayRow
 import com.example.ui.vm.MissingCheckout
 import com.example.ui.SwTimePickerDialog
 import java.time.LocalTime
+import com.example.data.BackupManager
+import com.example.screens.BackupContent
+import com.example.screens.NewPasswordScreen
+import com.example.screens.SetupScreen
+import java.io.File
 
 /**
  * Renders the real composables to PNG so the redesign can be reviewed without a
@@ -508,6 +513,31 @@ class UiScreenshotTest {
                 payRow(3, "Imran Shaikh", "CA014", 6200.0, "pending").let { it.copy(worker = it.worker.copy(status = "inactive")) },
             ).forEach { WorkerPayRow(row = it, isAdmin = true, onOpen = {}, onTogglePaid = {}) }
         }
+    }
+
+    @Test
+    fun setup() = shot("19-setup") {
+        SetupScreen(onCreate = { _, _, _, _, _ -> }, onRestore = {})
+    }
+
+    @Test
+    fun newPassword() = shot("20-naya-password") {
+        NewPasswordScreen(name = "Ramesh Kumar", onSave = { _, _, _ -> }, onLogout = {})
+    }
+
+    @Test
+    fun backup() = shot("21-backup") {
+        fun copy(day: Int, workers: Int) = BackupManager.SafetyCopy(
+            File("$day.zip"),
+            BackupManager.Info(LocalDate.of(2026, 9, day).atTime(18, 20), "Malik & Sons", workers, workers * 22),
+        )
+        BackupContent(
+            lastSaved = LocalDate.of(2026, 9, 12).atTime(19, 5),
+            copies = listOf(copy(12, 14), copy(3, 11)),
+            demoNames = listOf("Arun Kumar", "Vijay Singh"),
+            canAddDemo = false, busy = false,
+            onSave = {}, onRestore = {}, onCopy = {}, onAddDemo = {}, onRemoveDemo = {}, onBack = {},
+        )
     }
 
     @Test

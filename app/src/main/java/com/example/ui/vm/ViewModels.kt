@@ -32,6 +32,10 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.Flow
+import android.net.Uri
+import com.example.data.BackupManager
+import com.example.data.repo.AuthRepository
+import kotlinx.coroutines.CancellationException
 
 // ─────────────────────────────────────────────────────────────────────────────
 //  Shared factory — hands each ViewModel the AppContainer.
@@ -44,6 +48,7 @@ class VmFactory(private val c: AppContainer) : ViewModelProvider.Factory {
         modelClass.isAssignableFrom(WorkersViewModel::class.java) -> WorkersViewModel(c)
         modelClass.isAssignableFrom(AttendanceViewModel::class.java) -> AttendanceViewModel(c)
         modelClass.isAssignableFrom(MissingCheckoutViewModel::class.java) -> MissingCheckoutViewModel(c)
+        modelClass.isAssignableFrom(DataViewModel::class.java) -> DataViewModel(c)
         modelClass.isAssignableFrom(PayrollViewModel::class.java) -> PayrollViewModel(c)
         modelClass.isAssignableFrom(TransactionsViewModel::class.java) -> TransactionsViewModel(c)
         modelClass.isAssignableFrom(NotificationsViewModel::class.java) -> NotificationsViewModel(c)
@@ -89,6 +94,35 @@ class AppViewModel(private val c: AppContainer) : ViewModel() {
     }
 
     fun clearLoginError() { _loginError.value = null }
+
+    /** Null until the database has answered. */
+    val hasAccount: StateFlow<Boolean?> = c.authRepository.userCount.map { it > 0 }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    private val _recoveryCode = MutableStateFlow<String?>(null)
+    /** Shown until the owner confirms it is written down. */
+    val recoveryCode: StateFlow<String?> = _recoveryCode.asStateFlow()
+    fun recoveryCodeNoted() { _recoveryCode.value = null }
+
+    private fun setPassword(onResult: (String?) -> Unit, change: suspend () -> AuthRepository.PasswordResult) {
+        viewModelScope.launch {
+            when (val r = change()) {
+                is AuthRepository.PasswordResult.Ok -> { _recoveryCode.value = r.recoveryCode; onResult(null) }
+                is AuthRepository.PasswordResult.Error -> onResult(r.message)
+            }
+        }
+    }
+
+    /** [onResult] gets the problem, or null when it worked. */
+    fun createOwner(company: String, name: String, username: String, password: String, onResult: (String?) -> Unit) =
+        setPassword(onResult) { c.authRepository.createOwner(company, name, username, password) }
+
+    fun changePassword(current: String?, new: String, name: String? = null, onResult: (String?) -> Unit) =
+        setPassword(onResult) { c.authRepository.changeOwnPassword(current, new, name) }
+
+    fun resetPassword(code: String, new: String, onResult: (String?) -> Unit) =
+        setPassword(onResult) { c.authRepository.resetWithRecoveryCode(code, new) }
+
     fun logout() = c.authRepository.logout()
 
     /** Manual cloud sync trigger (More screen). Result lands in the snackbar. */
@@ -125,10 +159,12 @@ class DashboardViewModel(private val c: AppContainer) : ViewModel() {
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     val state: StateFlow<DashboardState> = combine(
-        c.workerRepository.activeWorkers,
+        c.workerRepository.scoped(c.workerRepository.activeWorkers, c.authRepository.currentUser, c.dayClock.today),
         c.dayClock.today.flatMapLatest { c.attendanceRepository.recordsOn(it) },
-    ) { workers, records ->
+        c.authRepository.currentUser,
+    ) { workers, all, user ->
         val byId = workers.associateBy { it.id }
+        val records = if (user?.isAdmin == true) all else all.filter { it.workerId in byId }
         val summary = PayrollCalculator.attendanceSummary(records)
         DashboardState(
             totalWorkers = workers.size,
@@ -206,8 +242,11 @@ class WorkersViewModel(private val c: AppContainer) : ViewModel() {
     fun setSearch(q: String) { _search.value = q }
     fun setTab(i: Int) { _tab.value = i }
 
+    private val visible =
+        c.workerRepository.scoped(c.workerRepository.allWorkers, c.authRepository.currentUser, c.dayClock.today)
+
     val workers: StateFlow<List<Worker>> = combine(
-        c.workerRepository.allWorkers, _search, _tab,
+        visible, _search, _tab,
     ) { all, q, tab ->
         all.filter { w ->
             val matches = q.isBlank() ||
@@ -222,7 +261,7 @@ class WorkersViewModel(private val c: AppContainer) : ViewModel() {
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     data class Counts(val all: Int, val active: Int, val inactive: Int)
-    val counts: StateFlow<Counts> = c.workerRepository.allWorkers.let { flow ->
+    val counts: StateFlow<Counts> = visible.let { flow ->
         combine(flow, _search) { all, _ ->
             Counts(all.size, all.count { it.status == "active" }, all.count { it.status == "inactive" })
         }
@@ -259,7 +298,7 @@ class AttendanceViewModel(private val c: AppContainer) : ViewModel() {
     private val recordsForDate = _date.flatMapLatest { d -> c.attendanceRepository.recordsOn(d) }
 
     val rows: StateFlow<List<Row>> = combine(
-        c.workerRepository.activeWorkers,
+        c.workerRepository.scoped(c.workerRepository.activeWorkers, c.authRepository.currentUser, _date),
         recordsForDate,
         _search,
     ) { workers, records, q ->
@@ -423,6 +462,76 @@ class NotificationsViewModel(private val c: AppContainer) : ViewModel() {
         c.catalogRepository.notifications.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     fun markAllRead() { viewModelScope.launch { c.catalogRepository.markNotificationsRead() } }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  Backup, restore and demo data
+// ─────────────────────────────────────────────────────────────────────────────
+class DataViewModel(private val c: AppContainer) : ViewModel() {
+    val lastSaved = c.backupManager.lastSaved
+    val safetyCopies = c.backupManager.safetyCopies
+    val demoWorkers: StateFlow<List<Worker>> =
+        c.demoData.workers.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    /** Null until loaded. */
+    val workerCount: StateFlow<Int?> = c.workerRepository.allWorkers.map { it.size }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    private val _busy = MutableStateFlow(false)
+    val busy: StateFlow<Boolean> = _busy.asStateFlow()
+    private val _message = MutableStateFlow<String?>(null)
+    val message: StateFlow<String?> = _message.asStateFlow()
+    fun clearMessage() { _message.value = null }
+
+    private val _ready = MutableStateFlow<BackupManager.Ready?>(null)
+    /** A checked file waiting for a yes. */
+    val ready: StateFlow<BackupManager.Ready?> = _ready.asStateFlow()
+    fun cancelRestore() { _ready.value = null }
+
+    fun refresh() { viewModelScope.launch { c.backupManager.refreshSafetyCopies() } }
+
+    /** One at a time: a second tap while the first is running does nothing. */
+    private fun run(failed: String, work: suspend () -> Unit) {
+        if (_busy.value) return
+        _busy.value = true
+        viewModelScope.launch {
+            try {
+                work()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _message.value = (e as? BackupManager.BackupException)?.message ?: failed
+            } finally {
+                _busy.value = false
+            }
+        }
+    }
+
+    fun save(uri: Uri) = run("Backup nahi bana. Phone mein jagah dekho aur phir se karo.") {
+        val info = c.backupManager.saveTo(uri)
+        _message.value = "Backup ban gaya: ${info.workers} worker, ${info.attendance} haziri. Ye file sambhal kar rakho."
+    }
+
+    fun choose(uri: Uri) = run("File nahi khuli.") { _ready.value = c.backupManager.open(uri) }
+
+    fun choose(copy: BackupManager.SafetyCopy) { _ready.value = BackupManager.Ready(copy.file, copy.info) }
+
+    fun restore() {
+        val ready = _ready.value ?: return
+        _ready.value = null
+        run("Backup wapas nahi aa paya. Aapka purana data waisa hi hai.") {
+            c.backupManager.restore(ready.file)
+            _message.value = "Data wapas aa gaya. Ab us backup wale username aur password se login karo."
+        }
+    }
+
+    fun addDemo() = run("Demo nahi dal paya.") {
+        _message.value = c.demoData.add() ?: "8 demo worker aa gaye. Ye asli nahi hain. Yahin se hata sakte ho."
+    }
+
+    fun removeDemo() = run("Demo data nahi hata. Kuch nahi badla.") {
+        c.backupManager.keepSafetyCopy()
+        _message.value = "${c.demoData.remove()} demo worker hata diye."
+    }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

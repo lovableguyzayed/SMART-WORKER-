@@ -140,7 +140,7 @@ internal fun DashboardContent(
                     logo = companyLogo,
                     firstName = user.fullName.trim().split(" ").firstOrNull().orEmpty(),
                     unread = unread,
-                    onNotifications = onOpenNotifications,
+                    onNotifications = onOpenNotifications.takeIf { user.isAdmin },
                     onProfile = { onQuickAction("more") },
                 )
             }
@@ -166,7 +166,8 @@ internal fun DashboardContent(
                                 Column(Modifier.weight(1f)) {
                                     Text("Gaya baaki: $missingCheckouts", style = SwType.Title, color = OnBright)
                                     Text(
-                                        "No leaving time on past days, so pay may be wrong",
+                                        if (user.isAdmin) "No leaving time on past days, so pay may be wrong"
+                                        else "No leaving time on past days",
                                         style = SwType.Caption, color = OnBright,
                                     )
                                 }
@@ -225,6 +226,8 @@ internal fun DashboardContent(
             item {
                 InsightTile(
                     message = when {
+                        state.totalWorkers == 0 && !user.isAdmin ->
+                            "No workers on your site yet. Ask the administrator to assign them."
                         state.totalWorkers == 0 ->
                             "No workers yet. Add your first worker to start tracking attendance."
                         unmarked > 0 ->
@@ -233,7 +236,7 @@ internal fun DashboardContent(
                         else ->
                             "All ${state.totalWorkers} workers marked today. Nothing left on the attendance list."
                     },
-                    actionLabel = if (state.totalWorkers == 0) "Add worker" else if (unmarked > 0) "Mark now" else null,
+                    actionLabel = if (state.totalWorkers == 0) "Add worker".takeIf { user.isAdmin } else if (unmarked > 0) "Mark now" else null,
                     onAction = {
                         onQuickAction(if (state.totalWorkers == 0) "worker_form" else "attendance")
                     },
@@ -335,7 +338,8 @@ private fun DashboardHeader(
     logo: String?,
     firstName: String,
     unread: Int,
-    onNotifications: () -> Unit,
+    /** Null hides the bell. */
+    onNotifications: (() -> Unit)?,
     onProfile: () -> Unit,
 ) {
     val greeting = when (LocalTime.now().hour) {
@@ -376,7 +380,7 @@ private fun DashboardHeader(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        Box(
+        if (onNotifications != null) Box(
             Modifier.semantics {
                 contentDescription = if (unread > 0) "Notifications, $unread unread" else "Notifications"
             },

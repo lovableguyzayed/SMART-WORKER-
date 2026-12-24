@@ -184,8 +184,9 @@ internal fun MissingCheckoutContent(
             }
             item {
                 Text(
-                    "Came on these days, but no leaving time was recorded. Daily workers are being paid a full day, " +
-                        "hourly workers nothing. Tap a name to set the time.",
+                    "Came on these days, but no leaving time was recorded. " +
+                        (if (isAdmin) "Daily workers are being paid a full day, hourly workers nothing. " else "") +
+                        "Tap a name to set the time.",
                     style = SwType.Body, color = OnDarkMuted,
                 )
             }
@@ -199,13 +200,13 @@ internal fun MissingCheckoutContent(
                     }
                 }
             }
-            items(entries, key = { it.record.id }) { entry -> EntryRow(entry) { onOpen(entry) } }
+            items(entries, key = { it.record.id }) { entry -> EntryRow(entry, showPay = isAdmin) { onOpen(entry) } }
         }
     }
 }
 
 @Composable
-private fun EntryRow(entry: MissingCheckout, onClick: () -> Unit) {
+private fun EntryRow(entry: MissingCheckout, showPay: Boolean, onClick: () -> Unit) {
     val hourly = entry.worker.payType == PayTypes.HOURLY
     SwCard(Modifier.fillMaxWidth(), onClick = onClick) {
         Row(Modifier.fillMaxWidth().padding(end = 14.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -222,7 +223,7 @@ private fun EntryRow(entry: MissingCheckout, onClick: () -> Unit) {
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
             }
-            Text(
+            if (showPay) Text(
                 if (hourly) "Pay ₹0" else "Full day",
                 style = SwType.Caption, color = if (hourly) Coral else Sun,
             )

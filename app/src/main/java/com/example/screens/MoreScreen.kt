@@ -71,6 +71,12 @@ import com.example.ui.vm.AppViewModel
 import com.example.util.LocalImage
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
+import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Save
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 
 /**
  * Profile / More hub — identity, what this account may do, and every admin
@@ -86,15 +92,27 @@ fun SmartWorkerMoreScreen(
     val user by appVm.currentUser.collectAsStateLifecycle()
     val company by appVm.company.collectAsStateLifecycle()
     val unread by appVm.unreadNotifications.collectAsStateLifecycle()
-    val workers by container.workerRepository.activeWorkers
-        .collectAsStateWithLifecycle(initialValue = emptyList())
+    val workers by remember {
+        with(container) { workerRepository.scoped(workerRepository.activeWorkers, authRepository.currentUser, dayClock.today) }
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
+    val lastBackup by container.backupManager.lastSaved.collectAsStateWithLifecycle()
+    val demo by remember { container.demoData.workers }.collectAsStateWithLifecycle(initialValue = emptyList())
+    var changePassword by remember { mutableStateOf(false) }
+    if (changePassword) {
+        ChangePasswordDialog(
+            onDismiss = { changePassword = false },
+            onSave = { current, new, onResult -> appVm.changePassword(current, new, onResult = onResult) },
+        )
+    }
     val todayRecords by container.attendanceRepository.recordsOn(LocalDate.now())
         .collectAsStateWithLifecycle(initialValue = emptyList())
 
     val u = user ?: return
     val isAdmin = u.isAdmin
+    val visibleIds = workers.map { it.id }.toSet()
     val presentToday = todayRecords.count {
-        it.status == AttendanceStatus.PRESENT || it.status == AttendanceStatus.LATE
+        (isAdmin || it.workerId in visibleIds) &&
+            (it.status == AttendanceStatus.PRESENT || it.status == AttendanceStatus.LATE)
     }
 
     Scaffold(containerColor = com.example.ui.theme.Ink) { padding ->
@@ -173,6 +191,17 @@ fun SmartWorkerMoreScreen(
             item {
                 val destinations = buildList {
                     if (isAdmin) {
+                        add(
+                            Dest(
+                                "Backup",
+                                lastBackup?.let { "Aakhri backup: ${it.format(DateTimeFormatter.ofPattern("dd MMM yyyy"))}" }
+                                    ?: "Abhi tak koi backup nahi bana",
+                                Icons.Filled.Save, if (lastBackup == null) Coral else Lime, "backup",
+                            ),
+                        )
+                        if (demo.isNotEmpty()) {
+                            add(Dest("Demo data hatao", "${demo.size} demo worker hain, ye asli nahi", Icons.Filled.DeleteSweep, Coral, "backup"))
+                        }
                         add(Dest("Company settings", "Branding on payslips & ID cards", Icons.Filled.Settings, Flame, "company_settings"))
                         add(Dest("Sites & projects", "Sites, projects, tasks, departments", Icons.Filled.Tune, Volt, "manage"))
                         add(Dest("Assignments", "Who works where", Icons.Filled.AccountTree, Lime, "assignments"))
@@ -184,7 +213,8 @@ fun SmartWorkerMoreScreen(
                         add(Dest("QR scanner", "Mark by worker ID", Icons.Filled.QrCodeScanner, Flame, "quick_mark"))
                         add(Dest("Attendance", "Mark or review the day", Icons.Filled.CalendarMonth, Lime, "attendance"))
                     }
-                    add(Dest("Notifications", "Alerts and reminders", Icons.Filled.Notifications, Sun, "notifications"))
+                    if (isAdmin) add(Dest("Notifications", "Alerts and reminders", Icons.Filled.Notifications, Sun, "notifications"))
+                    add(Dest("Password badlo", "Is account ka password", Icons.Filled.Lock, Volt, CHANGE_PASSWORD))
                 }
                 Column(
                     Modifier.padding(horizontal = 16.dp),
@@ -196,7 +226,7 @@ fun SmartWorkerMoreScreen(
                         DestinationRow(
                             dest = d,
                             badge = if (d.route == "notifications" && unread > 0) unread else null,
-                            onClick = { onNavigate(d.route) },
+                            onClick = { if (d.route == CHANGE_PASSWORD) changePassword = true else onNavigate(d.route) },
                         )
                     }
                 }
@@ -240,21 +270,23 @@ fun SmartWorkerMoreScreen(
                 Box(Modifier.padding(horizontal = 16.dp)) {
                     SwCard(Modifier.fillMaxWidth()) {
                         Column(Modifier.fillMaxWidth().padding(16.dp)) {
-                            Row(
-                                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                                    .clickable { appVm.syncNow() },
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Icon(Icons.Filled.CloudSync, null, tint = Volt, modifier = Modifier.size(20.dp))
-                                Spacer(Modifier.width(12.dp))
-                                Text("Sync now", style = SwType.Title.copy(fontSize = 14.5.sp), color = OnDark)
-                                Spacer(Modifier.weight(1f))
-                                Icon(Icons.Filled.ChevronRight, null, tint = OnDarkFaint, modifier = Modifier.size(18.dp))
+                            if (isAdmin && container.syncManager.isConfigured) {
+                                Row(
+                                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                                        .clickable { appVm.syncNow() },
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(Icons.Filled.CloudSync, null, tint = Volt, modifier = Modifier.size(20.dp))
+                                    Spacer(Modifier.width(12.dp))
+                                    Text("Sync now", style = SwType.Title.copy(fontSize = 14.5.sp), color = OnDark)
+                                    Spacer(Modifier.weight(1f))
+                                    Icon(Icons.Filled.ChevronRight, null, tint = OnDarkFaint, modifier = Modifier.size(18.dp))
+                                }
+                                Spacer(Modifier.height(16.dp))
                             }
-                            Spacer(Modifier.height(16.dp))
                             KeyValue("Application", "SmartWorker v${BuildConfig.VERSION_NAME}")
                             KeyValue("Build", BuildConfig.VERSION_CODE.toString())
-                            KeyValue("Database", "Connected · offline-first")
+                            KeyValue("Data", "Sirf isi phone mein")
                             KeyValue(
                                 "Signed in since",
                                 u.createdAt.format(DateTimeFormatter.ofPattern("MMMM yyyy")),
@@ -284,6 +316,9 @@ fun SmartWorkerMoreScreen(
         }
     }
 }
+
+/** Not a screen: opens a dialog here. */
+private const val CHANGE_PASSWORD = "change_password"
 
 private data class Dest(
     val label: String,

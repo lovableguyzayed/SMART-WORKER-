@@ -2,7 +2,6 @@ package com.example.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -40,7 +39,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
@@ -50,7 +48,6 @@ import com.example.ui.collectAsStateLifecycle
 import com.example.ui.theme.Coral
 import com.example.ui.theme.Flame
 import com.example.ui.theme.Ink
-import com.example.ui.theme.Lime
 import com.example.ui.theme.OnDark
 import com.example.ui.theme.OnDarkFaint
 import com.example.ui.theme.OnDarkMuted
@@ -68,10 +65,13 @@ import com.example.ui.vm.AppViewModel
 @Composable
 fun LoginScreen(appVm: AppViewModel) {
     val error by appVm.loginError.collectAsStateLifecycle()
+    var forgot by remember { mutableStateOf(false) }
+    if (forgot) ForgotPasswordDialog(onDismiss = { forgot = false }, onSave = appVm::resetPassword)
     LoginContent(
         error = error,
         onClearError = appVm::clearLoginError,
         onSubmit = { u, p -> appVm.login(u, p) {} },
+        onForgot = { forgot = true },
     )
 }
 
@@ -81,6 +81,7 @@ internal fun LoginContent(
     error: String?,
     onClearError: () -> Unit,
     onSubmit: (String, String) -> Unit,
+    onForgot: () -> Unit = {},
 ) {
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -148,14 +149,14 @@ internal fun LoginContent(
                 Text("Welcome back", style = SwType.Headline.copy(fontSize = 21.sp), color = OnDark)
                 Spacer(Modifier.height(20.dp))
 
-                FieldLabel("Username or email")
+                FieldLabel("Username")
                 LoginField(
                     value = username,
                     onValueChange = {
                         username = it
                         if (error != null) onClearError()
                     },
-                    placeholder = "admin",
+                    placeholder = "Aapka username",
                     leading = Icons.Filled.Person,
                 )
 
@@ -213,17 +214,11 @@ internal fun LoginContent(
                 }
             }
 
-            Spacer(Modifier.height(22.dp))
-            Text("DEMO ACCOUNTS", style = SwType.Label, color = OnDarkFaint)
-            Spacer(Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                DemoAccount("admin / admin123", "Administrator", Flame) {
-                    username = "admin"; password = "admin123"
-                }
-                DemoAccount("suresh / suresh123", "Attendance", Lime) {
-                    username = "suresh"; password = "suresh123"
-                }
-            }
+            Spacer(Modifier.height(14.dp))
+            Box(
+                Modifier.height(48.dp).clip(CircleShape).clickable(onClick = onForgot).padding(horizontal = 18.dp),
+                contentAlignment = Alignment.Center,
+            ) { Text("Password bhool gaye?", style = SwType.Body, color = OnDark) }
 
             Spacer(Modifier.height(32.dp))
             Text("© SmartWorker", style = SwType.Caption, color = OnDarkFaint)
@@ -276,26 +271,5 @@ private fun LoginField(
             Spacer(Modifier.width(8.dp))
             trailing()
         }
-    }
-}
-
-@Composable
-private fun DemoAccount(
-    credentials: String,
-    role: String,
-    accent: androidx.compose.ui.graphics.Color,
-    onClick: () -> Unit,
-) {
-    Column(
-        Modifier
-            .clip(RoundedCornerShape(16.dp))
-            .background(Surface1)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 11.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Text(credentials, style = SwType.Caption.copy(fontSize = 11.5.sp), color = OnDark)
-        Spacer(Modifier.height(3.dp))
-        Text(role, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = accent)
     }
 }

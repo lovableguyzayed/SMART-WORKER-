@@ -7,6 +7,8 @@ import com.example.data.model.User
 import com.example.data.model.Worker
 import com.example.data.model.WorkerModification
 import java.time.LocalDate
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 
 class WorkerRepository(private val db: AppDatabase) {
 
@@ -157,19 +159,33 @@ class WorkerRepository(private val db: AppDatabase) {
     }
 
     /** Attendance users only see workers assigned to their sites/projects. */
-    suspend fun visibleToUser(worker: Worker, user: User, onDate: LocalDate? = null): Boolean {
-        if (user.isAdmin) return true
-        val siteIds = user.siteIdList
-        val projectIds = user.projectIdList
-        if (siteIds.isEmpty() && projectIds.isEmpty()) return true
-        val assignments = db.assignmentDao().forWorkerOnce(worker.id)
-        val assignment = if (onDate != null) {
-            assignments.firstOrNull { it.activeOn(onDate) }
-        } else {
-            assignments.firstOrNull { it.status == "active" }
-        } ?: return false
-        if (siteIds.isNotEmpty() && assignment.siteId in siteIds) return true
-        if (projectIds.isNotEmpty() && assignment.projectId in projectIds) return true
-        return false
+    suspend fun visibleToUser(worker: Worker, user: User, onDate: LocalDate? = null): Boolean =
+        inScope(user, db.assignmentDao().forWorkerOnce(worker.id), onDate)
+
+    /** [workers] narrowed to those [user] may see on [onDate]; everyone for an admin. */
+    fun scoped(workers: Flow<List<Worker>>, user: Flow<User?>, onDate: Flow<LocalDate>): Flow<List<Worker>> =
+        combine(workers, db.assignmentDao().all(), user, onDate) { list, assignments, u, date ->
+            when {
+                u == null -> emptyList()
+                u.isAdmin -> list
+                else -> {
+                    val byWorker = assignments.groupBy { it.workerId }
+                    list.filter { inScope(u, byWorker[it.id].orEmpty(), date) }
+                }
+            }
+        }
+
+    companion object {
+        /** Whether a worker with these [assignments] is on one of [user]'s sites or projects. */
+        fun inScope(user: User, assignments: List<ProjectAssignment>, onDate: LocalDate?): Boolean {
+            if (user.isAdmin) return true
+            val siteIds = user.siteIdList
+            val projectIds = user.projectIdList
+            if (siteIds.isEmpty() && projectIds.isEmpty()) return true
+            return assignments.any { a ->
+                (if (onDate != null) a.activeOn(onDate) else a.status == "active") &&
+                    (a.siteId in siteIds || a.projectId in projectIds)
+            }
+        }
     }
 }

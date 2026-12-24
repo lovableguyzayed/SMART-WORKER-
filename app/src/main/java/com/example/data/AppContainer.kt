@@ -25,6 +25,6 @@ class AppContainer(
     val payrollRepository = PayrollRepository(db) { dayClock.today.value }
     val catalogRepository = CatalogRepository(db)
     val syncManager = SyncManager(db, context)
-
-    suspend fun seedIfEmpty() = DataSeeder(db).seedIfEmpty()
+    val backupManager = BackupManager(context.applicationContext, db, authRepository)
+    val demoData = DemoData(db)
 }

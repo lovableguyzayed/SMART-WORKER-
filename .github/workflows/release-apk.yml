@@ -61,6 +61,6 @@ jobs:
             out/SmartWorker-debug.apk \
             out/SmartWorker-release.apk \
             --title "Smart Worker APKs — build ${{ github.run_number }}" \
-            --notes "Debug + release APKs built from commit ${{ github.sha }} (branch ${{ github.ref_name }}). Install SmartWorker-debug.apk on any Android 8+ device. Login: admin / admin123." \
+            --notes "Debug + release APKs built from commit ${{ github.sha }} (branch ${{ github.ref_name }}). Install SmartWorker-debug.apk on any Android 8+ device." \
             --prerelease \
             --target ${{ github.sha }}
