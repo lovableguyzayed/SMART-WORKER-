@@ -44,6 +44,40 @@ jobs:
       - name: Build APKs
         run: ./gradlew assembleDebug assembleRelease --stacktrace
 
+      # The original key was published in this repository, so it no longer proves
+      # anything. signing/lineage.bin is that key vouching for the new, secret one:
+      # Android 9+ then updates in place and accepts only the new key afterwards.
+      # Once a phone has such a build, every later build needs it too, so a missing
+      # secret stops the release instead of quietly using the old key.
+      - name: Move to the new signing key
+        if: hashFiles('signing/lineage.bin') != ''
+        env:
+          NEW_KS_B64: ${{ secrets.NEW_SIGNING_KEYSTORE_BASE64 }}
+          NEW_KS_PW: ${{ secrets.NEW_SIGNING_PASSWORD }}
+        run: |
+          set -eu
+          if [ -z "$NEW_KS_B64" ] || [ -z "$NEW_KS_PW" ]; then
+            echo "::error::Add the NEW_SIGNING_KEYSTORE_BASE64 and NEW_SIGNING_PASSWORD secrets."; exit 1
+          fi
+          new="$RUNNER_TEMP/new.p12"
+          trap 'rm -f "$new"' EXIT
+          printf '%s' "$NEW_KS_B64" | tr -d '[:space:]' | base64 -d > "$new"
+          prop() { grep "^$1=" keystore.properties | cut -d= -f2-; }
+          OLD_STORE_PW="$(prop storePassword)"; OLD_KEY_PW="$(prop keyPassword)"
+          NEW_KS_PW="$(printf '%s' "$NEW_KS_PW" | tr -d '[:space:]')"
+          export OLD_STORE_PW OLD_KEY_PW NEW_KS_PW
+          tool="$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)"
+          want="$("$tool" lineage --in signing/lineage.bin --print-certs | grep 'SHA-256 digest' | tail -1 | awk '{print $NF}')"
+          for apk in app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/release/app-release.apk; do
+            "$tool" sign --v4-signing-enabled false \
+              --ks "$(prop storeFile)" --ks-key-alias "$(prop keyAlias)" \
+              --ks-pass env:OLD_STORE_PW --key-pass env:OLD_KEY_PW \
+              --next-signer --ks "$new" --ks-key-alias smartworker --ks-pass env:NEW_KS_PW \
+              --lineage signing/lineage.bin --rotation-min-sdk-version 28 "$apk"
+            "$tool" verify --print-certs --min-sdk-version 28 "$apk" | tee certs.txt
+            grep -q "$want" certs.txt || { echo "::error::$apk is not signed with the new key."; exit 1; }
+          done
+
       - name: Package APKs
         run: |
           mkdir -p out

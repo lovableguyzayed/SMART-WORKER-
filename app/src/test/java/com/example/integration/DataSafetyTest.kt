@@ -489,7 +489,12 @@ class DataSafetyTest {
 
         compose.onNodeWithText("Arun Kumar").performClick()
         waitForText("Worker Details")
-        waitForText("Work Information")
+        compose.waitUntil(15_000) { compose.onAllNodes(hasScrollToNodeAction()).fetchSemanticsNodes().size == 1 }
+        noMoney()
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Work Information"))
+        noMoney()
+        compose.onAllNodesWithText("Pay Rate").assertCountEquals(0)
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Assignments"))
         noMoney()
         compose.onAllNodesWithText("Pay Rate").assertCountEquals(0)
         compose.onAllNodesWithText("Payment Information").assertCountEquals(0)
