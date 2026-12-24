@@ -34,6 +34,7 @@ import java.util.Locale
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.fail
 import org.junit.Before
@@ -193,6 +194,58 @@ class DataSafetyTest {
 
         compose.onAllNodesWithText("Edit Worker").assertCountEquals(0)
         compose.onAllNodesWithText("Arun Kumar").assertCountEquals(0)
+    }
+
+    // ── No. 4 and 5, through the real app ──────────────────────────────────
+
+    @Test
+    fun aaya_thenUndo_thenAaya_offersGayaNext() {
+        val id = runBlocking { c.db.workerDao().insert(worker("Zahid Khan", "MA900")) }
+        startAppAsAdmin()
+        fun entry() = runBlocking { c.attendanceRepository.recordFor(id, LocalDate.now()) }
+        fun openZahid() {
+            compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Zahid Khan"))
+            compose.onNodeWithText("Zahid Khan").performClick()
+        }
+
+        waitForText("Quick actions")
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Mark or review"))
+        compose.onNodeWithText("Mark or review").performClick()
+        waitForText("Search worker")
+        waitGone("Quick actions")
+
+        openZahid()
+        waitForText("Aaya")
+        compose.onNodeWithText("Aaya").performClick()
+        waitForText("Undo")
+        assertNotNull(entry())
+        compose.onNodeWithText("Undo").performClick()
+        compose.waitUntil(15_000) { entry() == null }
+
+        openZahid()
+        waitForText("Aaya")
+        compose.onNodeWithText("Aaya").performClick()
+        compose.waitUntil(15_000) { entry() != null }
+        waitGone("Aaya")
+
+        openZahid()
+        waitForText("Gaya")
+        compose.onAllNodesWithText("Aaya").assertCountEquals(0)
+        assertNull(entry()!!.checkOutTime)
+    }
+
+    // ── No. 17 ─────────────────────────────────────────────────────────────
+
+    @Test
+    fun halfFilledShift_isRefusedInsteadOfSavedWithoutAShift() {
+        val vm = WorkerFormViewModel(c)
+        vm.open(null)
+        vm.update {
+            it.copy(fullName = "Imran", phone = "9", position = "Helper", department = "Masonry", dailyRate = "400", startTime = "")
+        }
+        vm.save {}
+        assertNotNull(vm.error.value)
+        assertEquals(0, workers().size)
     }
 
     // ── No. 9 ──────────────────────────────────────────────────────────────

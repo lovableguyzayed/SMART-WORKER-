@@ -47,6 +47,13 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TimePicker
+import androidx.compose.material3.rememberTimePickerState
+import java.time.LocalTime
+import java.util.Locale
 
 /** Shared outlined text field used across admin forms. */
 @Composable
@@ -148,6 +155,72 @@ fun SwDateField(
                 TextButton(onClick = { onChange(null); show = false }) { Text("Clear") }
             },
         ) { DatePicker(state = state) }
+    }
+}
+
+/** "9:05 AM" everywhere a clock time is shown. */
+internal fun LocalTime.clockText(): String = format(CLOCK_FORMAT)
+
+private val CLOCK_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("h:mm a", Locale.ENGLISH)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SwTimePickerDialog(
+    initial: LocalTime,
+    onDismiss: () -> Unit,
+    onPick: (LocalTime) -> Unit,
+    onClear: (() -> Unit)? = null,
+) {
+    val state = rememberTimePickerState(initial.hour, initial.minute, is24Hour = false)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        text = {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
+                TimePicker(state = state)
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onPick(LocalTime.of(state.hour, state.minute)) }) { Text("OK") }
+        },
+        dismissButton = {
+            Row {
+                if (onClear != null) TextButton(onClick = onClear) { Text("Clear") }
+                TextButton(onClick = onDismiss) { Text("Cancel") }
+            }
+        },
+    )
+}
+
+/**
+ * A time stored as "HH:mm", chosen from a clock. Typing it let "9:00" fail to
+ * parse and silently save the worker without a shift.
+ */
+@Composable
+fun SwTimeField(label: String, value: String, modifier: Modifier = Modifier.fillMaxWidth(), onChange: (String) -> Unit) {
+    var show by remember { mutableStateOf(false) }
+    val time = runCatching { LocalTime.parse(value) }.getOrNull()
+    OutlinedTextField(
+        value = time?.clockText() ?: "Not set",
+        onValueChange = {},
+        readOnly = true,
+        enabled = false,
+        label = { Text(label, fontSize = 13.sp) },
+        modifier = modifier.clickable { show = true },
+        shape = RoundedCornerShape(12.dp),
+        colors = OutlinedTextFieldDefaults.colors(
+            disabledContainerColor = Surface3,
+            disabledBorderColor = Hairline,
+            disabledTextColor = OnDark,
+            disabledLabelColor = OnDarkMuted,
+        ),
+    )
+    if (show) {
+        SwTimePickerDialog(
+            initial = time ?: LocalTime.of(9, 0),
+            onDismiss = { show = false },
+            onPick = { onChange("%02d:%02d".format(Locale.US, it.hour, it.minute)); show = false },
+            onClear = { onChange(""); show = false },
+        )
     }
 }
 

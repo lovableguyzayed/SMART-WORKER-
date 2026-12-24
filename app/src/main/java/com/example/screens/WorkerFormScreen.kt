@@ -82,6 +82,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
+import com.example.ui.SwTimeField
 
 /**
  * Add / edit worker — full port of the Flask worker form, including the
@@ -308,10 +309,10 @@ private fun ShiftFields(vm: WorkerFormViewModel, form: WorkerFormViewModel.FormS
     SubHeader("Working Hours")
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Column(Modifier.weight(1f)) {
-            FormField("Shift start (HH:mm)", form.startTime) { v -> vm.update { it.copy(startTime = v) } }
+            SwTimeField("Shift start", form.startTime) { v -> vm.update { it.copy(startTime = v) } }
         }
         Column(Modifier.weight(1f)) {
-            FormField("Shift end (HH:mm)", form.endTime) { v -> vm.update { it.copy(endTime = v) } }
+            SwTimeField("Shift end", form.endTime) { v -> vm.update { it.copy(endTime = v) } }
         }
     }
 }

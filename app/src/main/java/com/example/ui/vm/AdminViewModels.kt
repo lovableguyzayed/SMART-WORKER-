@@ -222,6 +222,8 @@ class WorkerFormViewModel(private val c: AppContainer) : ViewModel() {
         f.phone.isBlank() -> "Phone number is required."
         f.position.isBlank() -> "Designation is required."
         f.department.isBlank() -> "Please choose a department."
+        f.payType in listOf(PayTypes.DAILY, PayTypes.MONTHLY) && f.startTime.isBlank() != f.endTime.isBlank() ->
+            "Set both shift start and shift end, or clear both."
         f.payType == PayTypes.DAILY && (f.dailyRate.num() ?: 0.0) <= 0 -> "Daily rate must be greater than zero."
         f.payType == PayTypes.MONTHLY && (f.monthlySalary.num() ?: 0.0) <= 0 -> "Monthly salary must be greater than zero."
         f.payType == PayTypes.HOURLY && (f.hourlyRate.num() ?: 0.0) <= 0 -> "Hourly rate must be greater than zero."

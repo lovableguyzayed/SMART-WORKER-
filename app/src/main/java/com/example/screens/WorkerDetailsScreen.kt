@@ -67,7 +67,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.model.AttendanceRecord
-import com.example.data.model.AttendanceStatus
 import com.example.data.model.PayTypes
 import com.example.data.model.Project
 import com.example.data.model.ProjectAssignment
@@ -118,6 +117,7 @@ import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
+import com.example.data.repo.AttendanceAction
 
 @Composable
 fun SmartWorkerWorkerDetailsScreen(
@@ -162,13 +162,14 @@ fun SmartWorkerWorkerDetailsScreen(
     var dialog by remember { mutableStateOf<String?>(null) }
     var toast by remember { mutableStateOf<String?>(null) }
 
-    fun markPresentToday(w: Worker) {
+    var undo by remember { mutableStateOf<AttendanceRepository.Undo?>(null) }
+    val today by container.dayClock.today.collectAsStateLifecycle()
+
+    fun act(w: Worker, date: LocalDate, action: AttendanceAction) {
         scope.launch {
-            val r = container.attendanceRepository.mark(user, w, LocalDate.now(), AttendanceStatus.PRESENT)
-            toast = when (r) {
-                is AttendanceRepository.MarkResult.Ok -> r.message
-                is AttendanceRepository.MarkResult.Denied -> r.message
-            }
+            val r = container.attendanceRepository.act(user, w, date, action)
+            undo = (r as? AttendanceRepository.MarkResult.Ok)?.undo
+            toast = r.text
         }
     }
 
@@ -197,7 +198,7 @@ fun SmartWorkerWorkerDetailsScreen(
         onOpenReport = onOpenReport,
         onOpenIdCard = onOpenIdCard,
         onCall = { dial(context, it.phone) },
-        onMarkPresent = { markPresentToday(it) },
+        onMarkPresent = { dialog = "attendance" },
         onDialog = { dialog = it },
         onEndAssignment = { id -> adminVm.endAssignment(id) { msg -> toast = msg } },
     )
@@ -205,6 +206,14 @@ fun SmartWorkerWorkerDetailsScreen(
     worker?.let { w ->
         // ── Dialogs ─────────────────────────────────────────────────────────
         when (dialog) {
+            "attendance" -> AttendanceDialog(
+                worker = w,
+                record = recentAttendance.firstOrNull { it.date == today },
+                date = today,
+                isAdmin = user.isAdmin,
+                onDismiss = { dialog = null },
+                onAction = { action -> act(w, today, action); dialog = null },
+            )
             "payment" -> TxnQuickDialog(
                 title = "Add Payment",
                 hint = "An earning added to this worker's payroll.",
@@ -266,8 +275,16 @@ fun SmartWorkerWorkerDetailsScreen(
 
         toast?.let {
             AlertDialog(
-                onDismissRequest = { toast = null },
-                confirmButton = { TextButton(onClick = { toast = null }) { Text("OK") } },
+                onDismissRequest = { toast = null; undo = null },
+                confirmButton = { TextButton(onClick = { toast = null; undo = null }) { Text("OK") } },
+                dismissButton = {
+                    undo?.let { u ->
+                        TextButton(onClick = {
+                            undo = null
+                            scope.launch { toast = container.attendanceRepository.undo(user, u) }
+                        }) { Text("Undo", color = Lime) }
+                    }
+                },
                 text = { Text(it) },
             )
         }

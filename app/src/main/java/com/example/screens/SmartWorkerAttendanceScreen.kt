@@ -23,7 +23,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Download
@@ -71,7 +70,6 @@ import com.example.ui.theme.Flame
 import com.example.ui.theme.Forest
 import com.example.ui.theme.Ink
 import com.example.ui.theme.Lime
-import com.example.ui.theme.OnBright
 import com.example.ui.theme.OnDark
 import com.example.ui.theme.OnDarkFaint
 import com.example.ui.theme.OnDarkMuted
@@ -87,6 +85,12 @@ import com.example.util.CsvExporter
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.launch
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import com.example.data.repo.AttendanceRepository
 
 /**
  * Attendance — a scrollable day strip across the top (the reference decks' date
@@ -111,6 +115,26 @@ fun SmartWorkerAttendanceScreen(
 
     var pendingWorker by remember { mutableStateOf<Worker?>(null) }
     var toast by remember { mutableStateOf<String?>(null) }
+    val snackbar = remember { SnackbarHostState() }
+
+    // Success is a passing note with Undo; only refusals need an OK.
+    fun show(result: AttendanceRepository.MarkResult) {
+        when (result) {
+            is AttendanceRepository.MarkResult.Denied -> toast = result.message
+            is AttendanceRepository.MarkResult.Ok -> scope.launch {
+                snackbar.currentSnackbarData?.dismiss()
+                val undo = result.undo
+                val tapped = snackbar.showSnackbar(
+                    result.message,
+                    actionLabel = if (undo != null) "Undo" else null,
+                    duration = SnackbarDuration.Long,
+                )
+                if (undo != null && tapped == SnackbarResult.ActionPerformed) {
+                    vm.undo(user, undo) { message -> scope.launch { snackbar.showSnackbar(message) } }
+                }
+            }
+        }
+    }
     var showBulk by remember { mutableStateOf(false) }
 
     AttendanceContent(
@@ -120,6 +144,7 @@ fun SmartWorkerAttendanceScreen(
         search = search,
         companyName = company?.name,
         isAdmin = user.isAdmin,
+        snackbar = snackbar,
         onSetDate = vm::setDate,
         onSearch = vm::setSearch,
         onQuickMark = onOpenQuickMark,
@@ -140,12 +165,14 @@ fun SmartWorkerAttendanceScreen(
     )
 
     pendingWorker?.let { worker ->
-        MarkDialog(
+        AttendanceDialog(
             worker = worker,
+            record = rows.firstOrNull { it.worker.id == worker.id }?.record,
+            date = date,
             isAdmin = user.isAdmin,
             onDismiss = { pendingWorker = null },
-            onPick = { status ->
-                vm.mark(user, worker, status) { toast = it }
+            onAction = { action ->
+                vm.act(user, worker, date, action, ::show)
                 pendingWorker = null
             },
         )
@@ -157,17 +184,17 @@ fun SmartWorkerAttendanceScreen(
             containerColor = Surface2,
             titleContentColor = OnDark,
             textContentColor = OnDarkMuted,
-            title = { Text("Mark all present?") },
+            title = { Text("Baaki sab aaye? (mark the rest present)") },
             text = {
                 Text(
-                    "This sets every active worker to Present for " +
-                        "${date.format(DateTimeFormatter.ofPattern("dd MMM yyyy"))}. " +
-                        "Existing records are updated.",
+                    "Everyone without an entry on " +
+                        "${date.format(DateTimeFormatter.ofPattern("dd MMM yyyy"))} will be marked present " +
+                        "from their shift start. Entries already made, like leave or absent, stay as they are.",
                 )
             },
             confirmButton = {
                 TextButton(onClick = {
-                    vm.bulkMark(user, AttendanceStatus.PRESENT) { toast = it }
+                    vm.markRestPresent(user, date, ::show)
                     showBulk = false
                 }) { Text("Confirm", color = Lime) }
             },
@@ -195,6 +222,7 @@ internal fun AttendanceContent(
     search: String,
     companyName: String?,
     isAdmin: Boolean,
+    snackbar: SnackbarHostState = remember { SnackbarHostState() },
     onSetDate: (LocalDate) -> Unit,
     onSearch: (String) -> Unit,
     onQuickMark: () -> Unit,
@@ -207,7 +235,14 @@ internal fun AttendanceContent(
     val expected = totals.expected
     val pct = if (expected > 0) marked * 100 / expected else 0
 
-    Scaffold(containerColor = Ink) { padding ->
+    Scaffold(
+        containerColor = Ink,
+        snackbarHost = {
+            SnackbarHost(snackbar) { data ->
+                Snackbar(data, containerColor = Surface3, contentColor = OnDark, actionColor = Lime)
+            }
+        },
+    ) { padding ->
         LazyColumn(
             Modifier.fillMaxSize().padding(padding),
             contentPadding = PaddingValues(bottom = 110.dp),
@@ -284,7 +319,7 @@ internal fun AttendanceContent(
                     )
                     if (isAdmin) {
                         MarkAction(
-                            "All present", "One tap for everyone", Icons.Filled.DoneAll,
+                            "All present", "Everyone still unmarked", Icons.Filled.DoneAll,
                             Forest, White, Modifier.weight(1f), onBulkPresent,
                         )
                     }
@@ -474,11 +509,9 @@ private fun AttendanceRow(
                 Text(
                     listOfNotNull(
                         worker.workerCode.takeIf { it.isNotBlank() },
-                        // An absent or on-leave worker has no meaningful arrival
-                        // time, even if a stale one is still on the record.
-                        record?.checkInTime
-                            ?.takeIf { record.status == AttendanceStatus.PRESENT || record.status == AttendanceStatus.LATE }
-                            ?.format(DateTimeFormatter.ofPattern("hh:mm a")),
+                        // Absent and leave are already said by the pill.
+                        record?.takeIf { it.status == AttendanceStatus.PRESENT || it.status == AttendanceStatus.LATE }
+                            ?.let { dayLine(it) },
                         record?.lateMinutes?.takeIf { it > 0 }?.let { "$it min late" },
                         record?.overtimeMinutes?.takeIf { it > 0 }?.let { "OT ${it / 60}h ${it % 60}m" },
                     ).joinToString("  ·  ").ifBlank { worker.position },
@@ -507,53 +540,6 @@ private fun AttendanceRow(
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun MarkDialog(
-    worker: Worker,
-    isAdmin: Boolean,
-    onDismiss: () -> Unit,
-    onPick: (String) -> Unit,
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = Surface2,
-        titleContentColor = OnDark,
-        title = {
-            Column {
-                Text(worker.fullName, style = SwType.Title.copy(fontSize = 17.sp), color = OnDark)
-                Text(worker.workerCode, style = SwType.Caption, color = OnDarkMuted)
-            }
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                StatusChoice("Present", Lime) { onPick(AttendanceStatus.PRESENT) }
-                StatusChoice("Late", Sun) { onPick(AttendanceStatus.LATE) }
-                StatusChoice("Absent", Coral) { onPick(AttendanceStatus.ABSENT) }
-                if (isAdmin) StatusChoice("On leave", Volt) { onPick(AttendanceStatus.LEAVE) }
-            }
-        },
-        confirmButton = {},
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel", color = OnDarkMuted) } },
-    )
-}
-
-@Composable
-private fun StatusChoice(label: String, color: Color, onClick: () -> Unit) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(color)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(Icons.Filled.Checklist, null, tint = OnBright, modifier = Modifier.size(18.dp))
-        Spacer(Modifier.width(10.dp))
-        Text(label, style = SwType.Title.copy(fontSize = 15.sp), color = OnBright)
     }
 }
 

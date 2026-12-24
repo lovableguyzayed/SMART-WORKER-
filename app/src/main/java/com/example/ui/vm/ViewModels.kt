@@ -12,6 +12,7 @@ import com.example.data.model.Site
 import com.example.data.model.User
 import com.example.data.model.Worker
 import com.example.data.model.WorkerTransaction
+import com.example.data.repo.AttendanceAction
 import com.example.data.repo.AttendanceRepository
 import com.example.data.repo.PayrollRepository
 import com.example.domain.PayrollCalculator
@@ -231,28 +232,20 @@ class AttendanceViewModel(private val c: AppContainer) : ViewModel() {
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), Totals(0, 0, 0, 0, 0))
 
-    fun mark(actor: User, worker: Worker, status: String, onResult: (String) -> Unit) {
-        viewModelScope.launch {
-            val r = c.attendanceRepository.mark(actor, worker, _date.value, status)
-            onResult(
-                when (r) {
-                    is AttendanceRepository.MarkResult.Ok -> r.message
-                    is AttendanceRepository.MarkResult.Denied -> r.message
-                }
-            )
-        }
+    /** [date] comes from the open dialog, so a day change behind it can't move the entry. */
+    fun act(
+        actor: User, worker: Worker, date: LocalDate, action: AttendanceAction,
+        onResult: (AttendanceRepository.MarkResult) -> Unit,
+    ) {
+        viewModelScope.launch { onResult(c.attendanceRepository.act(actor, worker, date, action)) }
     }
 
-    fun bulkMark(actor: User, status: String, onResult: (String) -> Unit) {
-        viewModelScope.launch {
-            val r = c.attendanceRepository.bulkMark(actor, _date.value, status)
-            onResult(
-                when (r) {
-                    is AttendanceRepository.MarkResult.Ok -> r.message
-                    is AttendanceRepository.MarkResult.Denied -> r.message
-                }
-            )
-        }
+    fun markRestPresent(actor: User, date: LocalDate, onResult: (AttendanceRepository.MarkResult) -> Unit) {
+        viewModelScope.launch { onResult(c.attendanceRepository.markRestPresent(actor, date)) }
+    }
+
+    fun undo(actor: User, undo: AttendanceRepository.Undo, onDone: (String) -> Unit) {
+        viewModelScope.launch { onDone(c.attendanceRepository.undo(actor, undo)) }
     }
 }
 
@@ -401,8 +394,8 @@ class QuickMarkViewModel(private val c: AppContainer) : ViewModel() {
     private val _message = MutableStateFlow<String?>(null)
     val message: StateFlow<String?> = _message.asStateFlow()
 
-    fun clearMessage() { _message.value = null }
-    fun reset() { _state.value = null; _message.value = null }
+    fun clearMessage() { _message.value = null; _undo.value = null }
+    fun reset() { _state.value = null; clearMessage() }
 
     init {
         // A worker looked up yesterday must not be checked in or out today.
@@ -417,20 +410,30 @@ class QuickMarkViewModel(private val c: AppContainer) : ViewModel() {
         }
     }
 
-    /** Check the worker in (first tap) or out (second tap on an open shift). */
-    fun markPresent(actor: User, worker: Worker) {
+    private val _undo = MutableStateFlow<AttendanceRepository.Undo?>(null)
+    val undo: StateFlow<AttendanceRepository.Undo?> = _undo.asStateFlow()
+
+    fun act(actor: User, worker: Worker, action: AttendanceAction) {
+        if (_busy.value) return
+        _busy.value = true
         viewModelScope.launch {
-            _busy.value = true
-            val r = c.attendanceRepository.mark(
-                actor, worker, LocalDate.now(), AttendanceStatus.PRESENT, markedVia = "worker_id",
+            val result = c.attendanceRepository.act(
+                actor, worker, c.dayClock.today.value, action, markedVia = "worker_id",
             )
-            _message.value = when (r) {
-                is AttendanceRepository.MarkResult.Ok -> r.message
-                is AttendanceRepository.MarkResult.Denied -> r.message
-            }
+            _undo.value = (result as? AttendanceRepository.MarkResult.Ok)?.undo
+            _message.value = result.text
             // Refresh the lookup so the buttons reflect the new state.
             _state.value = c.attendanceRepository.lookup(actor, worker.workerCode, c.workerRepository)
             _busy.value = false
+        }
+    }
+
+    fun undoLast(actor: User, worker: Worker) {
+        val undo = _undo.value ?: return
+        _undo.value = null
+        viewModelScope.launch {
+            _message.value = c.attendanceRepository.undo(actor, undo)
+            _state.value = c.attendanceRepository.lookup(actor, worker.workerCode, c.workerRepository)
         }
     }
 }

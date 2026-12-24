@@ -69,6 +69,12 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import com.example.screens.AttendanceDialog
+import com.example.ui.SwTimePickerDialog
+import java.time.LocalTime
 
 /**
  * Renders the real composables to PNG so the redesign can be reviewed without a
@@ -425,8 +431,41 @@ class UiScreenshotTest {
         )
     }
 
+    // ── Attendance dialogs ── a dialog is its own window, so capture that node.
+
+    private val dialogDate = LocalDate.of(2026, 11, 4)
+    private val shiftWorker = worker(1, "Suresh Patil", "MA001")
+        .copy(startTime = LocalTime.of(9, 0), endTime = LocalTime.of(18, 0))
+
+    private fun dialogShot(name: String, record: AttendanceRecord?, tap: String? = null) {
+        compose.setContent {
+            SmartWorkerTheme { AttendanceDialog(shiftWorker, record, dialogDate, isAdmin = true, onDismiss = {}, onAction = {}) }
+        }
+        if (tap != null) compose.onNodeWithText(tap).performClick()
+        compose.onNode(isDialog()).captureRoboImage("build/outputs/roborazzi/$name.png")
+    }
+
     @Test
-    fun designSystem() = shot("12-design-system") {
+    fun haziriUnmarked() = dialogShot("12-haziri-unmarked", null)
+
+    @Test
+    fun haziriInside() = dialogShot("13-haziri-inside", record(1, AttendanceStatus.LATE, 9, late = 24))
+
+    @Test
+    fun haziriFix() = dialogShot(
+        "14-haziri-fix", record(1, AttendanceStatus.LATE, 9, late = 24), tap = "Theek karo ya hatao (fix / remove)",
+    )
+
+    @Test
+    fun timePicker() {
+        compose.setContent {
+            SmartWorkerTheme { SwTimePickerDialog(LocalTime.of(9, 0), onDismiss = {}, onPick = {}, onClear = {}) }
+        }
+        compose.onNode(isDialog()).captureRoboImage("build/outputs/roborazzi/15-time-picker.png")
+    }
+
+    @Test
+    fun designSystem() = shot("16-design-system") {
         Column(
             Modifier.fillMaxSize().background(Ink).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),

@@ -73,6 +73,7 @@ import com.example.ui.theme.Volt
 import com.example.ui.theme.White
 import com.example.ui.vm.QuickMarkViewModel
 import java.time.format.DateTimeFormatter
+import com.example.data.repo.AttendanceAction
 
 /**
  * Quick Mark — check a worker in or out by typed code or scanned QR. The day's
@@ -89,6 +90,7 @@ fun QuickMarkScreen(vm: QuickMarkViewModel, user: User, onBack: () -> Unit) {
     val state by vm.state.collectAsStateLifecycle()
     val busy by vm.busy.collectAsStateLifecycle()
     val message by vm.message.collectAsStateLifecycle()
+    val undo by vm.undo.collectAsStateLifecycle()
     val timeFmt = remember { DateTimeFormatter.ofPattern("HH:mm") }
 
     Scaffold(
@@ -285,11 +287,11 @@ fun QuickMarkScreen(vm: QuickMarkViewModel, user: User, onBack: () -> Unit) {
                             when {
                                 r.closureLocked -> Unit
                                 r.canCheckIn -> BigAction(
-                                    "Check in", Icons.AutoMirrored.Filled.Login, Lime, !busy,
-                                ) { vm.markPresent(user, r.worker) }
+                                    "Aaya (check in)", Icons.AutoMirrored.Filled.Login, Lime, !busy,
+                                ) { vm.act(user, r.worker, AttendanceAction.CheckIn()) }
                                 r.canCheckOut -> BigAction(
-                                    "Check out", Icons.AutoMirrored.Filled.Logout, Sun, !busy,
-                                ) { vm.markPresent(user, r.worker) }
+                                    "Gaya (check out)", Icons.AutoMirrored.Filled.Logout, Sun, !busy,
+                                ) { vm.act(user, r.worker, AttendanceAction.CheckOut()) }
                                 else -> Row(
                                     Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
                                         .background(Surface3).padding(14.dp),
@@ -314,6 +316,12 @@ fun QuickMarkScreen(vm: QuickMarkViewModel, user: User, onBack: () -> Unit) {
             containerColor = Surface2,
             textContentColor = OnDark,
             confirmButton = { TextButton(onClick = { vm.clearMessage() }) { Text("OK", color = Flame) } },
+            dismissButton = {
+                val found = state as? AttendanceRepository.Lookup.Found
+                if (undo != null && found != null) {
+                    TextButton(onClick = { vm.undoLast(user, found.result.worker) }) { Text("Undo", color = Lime) }
+                }
+            },
             text = { Text(msg) },
         )
     }
