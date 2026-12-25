@@ -41,6 +41,25 @@ jobs:
             echo "No SIGNING_KEYSTORE_BASE64 secret set — falling back to debug signing."
           fi
 
+      # Fails in seconds, before the long build, when a secret is missing or mistyped.
+      - name: Check the new signing key
+        if: hashFiles('signing/lineage.bin') != ''
+        env:
+          NEW_KS_B64: ${{ secrets.NEW_SIGNING_KEYSTORE_BASE64 }}
+          NEW_KS_PW: ${{ secrets.NEW_SIGNING_PASSWORD }}
+        run: |
+          set -eu
+          for name in NEW_KS_B64 NEW_KS_PW; do
+            [ -n "$(printenv $name)" ] || { echo "::error::$name is empty: add NEW_SIGNING_KEYSTORE_BASE64 and NEW_SIGNING_PASSWORD."; exit 1; }
+          done
+          new="$RUNNER_TEMP/new.p12"
+          printf '%s' "$NEW_KS_B64" | tr -d '[:space:]' | base64 -d > "$new" \
+            || { echo "::error::NEW_SIGNING_KEYSTORE_BASE64 was not pasted completely."; exit 1; }
+          NEW_KS_PW="$(printf '%s' "$NEW_KS_PW" | tr -d '[:space:]')"; export NEW_KS_PW
+          keytool -list -keystore "$new" -alias smartworker -storepass:env NEW_KS_PW > /dev/null \
+            || { echo "::error::The key and its password do not match."; exit 1; }
+          rm -f "$new"
+
       - name: Build APKs
         run: ./gradlew assembleDebug assembleRelease --stacktrace
 
