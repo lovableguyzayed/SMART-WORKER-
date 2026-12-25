@@ -180,8 +180,8 @@ class MoneyEntryTest {
         compose.onNodeWithText("Active").performClick()
         waitFor("Haan, cancel karo")
         compose.onNodeWithText("Haan, cancel karo").performClick()
-        compose.waitUntil(15_000) { entries().isEmpty() }
         waitFor("Cancelled")
+        assertEquals(0, entries().size)
         compose.onAllNodesWithText("Entry cancel karein?").assertCountEquals(0)
     }
 
