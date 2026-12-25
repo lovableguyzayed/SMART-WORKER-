@@ -87,6 +87,10 @@ import com.example.ui.SwFormField
 import com.example.ui.theme.Surface3
 import java.time.YearMonth
 import kotlinx.coroutines.launch
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -103,6 +107,24 @@ fun TransactionsScreen(vm: TransactionsViewModel, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     val fmt = DateTimeFormatter.ofPattern("MMMM yyyy")
     val dateFmt = DateTimeFormatter.ofPattern("dd MMM")
+
+    if (showAdd) {
+        NewEntryScreen(
+            workers = workers.filter { it.status == "active" },
+            // On an older month the day is not known, so it has to be chosen.
+            initialDate = today.takeIf { YearMonth.from(it) == period },
+            today = today,
+            isPaid = vm::isPaid,
+            onBack = { showAdd = false },
+            onSave = { txn ->
+                showAdd = false
+                val saved = "${names[txn.workerId]}: ${TxnTypes.LABELS[txn.txnType]} ₹${"%,.0f".format(txn.amount)}, " +
+                    txn.date.format(FULL_DATE)
+                vm.save(txn) { result -> scope.launch { snackbar.showSnackbar("$result $saved") } }
+            },
+        )
+        return
+    }
 
     Scaffold(
         containerColor = Ink,
@@ -165,23 +187,6 @@ fun TransactionsScreen(vm: TransactionsViewModel, onBack: () -> Unit) {
                 }
             }
         }
-    }
-
-    if (showAdd) {
-        AddTransactionDialog(
-            workers = workers.filter { it.status == "active" },
-            // On an older month the day is not known, so it has to be chosen.
-            initialDate = today.takeIf { YearMonth.from(it) == period },
-            today = today,
-            isPaid = vm::isPaid,
-            onDismiss = { showAdd = false },
-            onSave = { txn ->
-                showAdd = false
-                val saved = "${names[txn.workerId]}: ${TxnTypes.LABELS[txn.txnType]} ₹${"%,.0f".format(txn.amount)}, " +
-                    txn.date.format(FULL_DATE)
-                vm.save(txn) { result -> scope.launch { snackbar.showSnackbar("$result $saved") } }
-            },
-        )
     }
 
     toggling?.let { txn ->
@@ -290,60 +295,80 @@ private fun TxnRow(txn: WorkerTransaction, name: String, dateFmt: DateTimeFormat
     }
 }
 
+/** A page, not a dialog: the search list and the keyboard need the room. */
 @Composable
-internal fun AddTransactionDialog(
+internal fun NewEntryScreen(
     workers: List<Worker>,
     initialDate: LocalDate?,
     today: LocalDate,
     isPaid: suspend (Long, LocalDate) -> Boolean,
-    onDismiss: () -> Unit,
+    onBack: () -> Unit,
     onSave: (WorkerTransaction) -> Unit,
 ) {
+    BackHandler(onBack = onBack)
     var worker by remember { mutableStateOf<Worker?>(null) }
     var type by remember { mutableStateOf("advance") }
     var amount by remember { mutableStateOf("") }
     var date by remember { mutableStateOf(initialDate) }
     val rupees = amount.toDoubleOrNull() ?: 0.0
     val paid = paidMonth(worker?.id, date, isPaid)
+    val ready = worker != null && rupees > 0 && date != null
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Nayi entry", fontWeight = FontWeight.SemiBold) },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                WorkerPicker(workers, worker) { worker = it }
+    Scaffold(
+        containerColor = Ink,
+        topBar = {
+            com.example.ui.SwTopBar(
+                title = "Nayi entry",
+                leading = {
+                    Icon(
+                        Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Navy,
+                        modifier = Modifier.size(24.dp).clickable(onClick = onBack),
+                    )
+                },
+            )
+        },
+    ) { padding ->
+        Column(
+            Modifier.fillMaxSize().padding(padding).imePadding().verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            WorkerPicker(workers, worker) { worker = it }
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 ChipsFlow(
                     (TxnTypes.DEDUCTIONS + TxnTypes.EARNINGS).map { TxnTypes.LABELS[it] ?: it },
                     TxnTypes.DEDUCTIONS + TxnTypes.EARNINGS, type,
                 ) { type = it }
                 Text(
                     if (TxnTypes.isEarning(type)) "Salary mein judega" else "Salary se katega",
-                    fontSize = 12.sp, color = if (TxnTypes.isEarning(type)) Lime else Coral,
+                    fontSize = 13.sp, color = if (TxnTypes.isEarning(type)) Lime else Coral,
                 )
-                SwFormField("Rakam (₹)", amount, keyboardType = KeyboardType.Decimal) { v ->
-                    if (v.all { it.isDigit() || it == '.' }) amount = v
-                }
-                SwDateField("Tareekh", date, latest = today) { date = it }
-                if (date == null) Text("Tareekh chuno.", fontSize = 12.sp, color = Coral)
-                if (paid) {
-                    Text(
-                        "Is mahine ki salary paid ho chuki hai. Ye rakam us salary mein nahi judegi. " +
-                            "Doosre mahine mein chahiye to tareekh badlo.",
-                        fontSize = 13.sp, color = Coral,
-                    )
-                }
             }
-        },
-        confirmButton = {
-            TextButton(
-                enabled = worker != null && rupees > 0 && date != null,
+            SwFormField("Rakam (₹)", amount, keyboardType = KeyboardType.Decimal) { v ->
+                if (v.all { it.isDigit() || it == '.' }) amount = v
+            }
+            SwDateField("Tareekh", date, latest = today) { date = it }
+            if (date == null) Text("Tareekh chuno.", fontSize = 13.sp, color = Coral)
+            if (paid) {
+                Text(
+                    "Is mahine ki salary paid ho chuki hai. Ye rakam us salary mein nahi judegi. " +
+                        "Doosre mahine mein chahiye to tareekh badlo.",
+                    fontSize = 14.sp, color = Coral,
+                )
+            }
+            Button(
+                enabled = ready,
                 onClick = {
                     onSave(WorkerTransaction(workerId = worker!!.id, txnType = type, amount = rupees, date = date!!))
                 },
-            ) { Text(if (paid) "Phir bhi save karo" else "Save") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-    )
+                modifier = Modifier.fillMaxWidth().height(52.dp),
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Flame, contentColor = White,
+                    disabledContainerColor = Surface3, disabledContentColor = OnDarkFaint,
+                ),
+            ) { Text(if (paid) "Phir bhi save karo" else "Save", fontWeight = FontWeight.SemiBold, fontSize = 16.sp) }
+        }
+    }
 }
 
 /** Search by name, ID or phone. Nobody is chosen until someone is tapped. */
@@ -368,7 +393,7 @@ private fun WorkerPicker(workers: List<Worker>, selected: Worker?, onSelect: (Wo
         if (found.isEmpty()) {
             Text("Koi worker nahi mila.", fontSize = 13.sp, color = OnDarkMuted, modifier = Modifier.padding(8.dp))
         }
-        LazyColumn(Modifier.fillMaxWidth().heightIn(max = 210.dp)) {
+        LazyColumn(Modifier.fillMaxWidth().heightIn(max = 280.dp)) {
             items(found, key = { it.id }) { w ->
                 WorkerLine(w, Modifier.fillMaxWidth().clickable { onSelect(w) }.padding(horizontal = 14.dp))
             }

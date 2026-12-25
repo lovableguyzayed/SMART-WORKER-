@@ -87,7 +87,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
-import com.example.screens.AddTransactionDialog
+import com.example.screens.NewEntryScreen
 
 /**
  * Renders the real composables to PNG so the redesign can be reviewed without a
@@ -527,14 +527,12 @@ class UiScreenshotTest {
     private fun advanceShot(name: String, paid: Boolean, steps: () -> Unit) {
         compose.setContent {
             SmartWorkerTheme {
-                AddTransactionDialog(
-                    advanceWorkers, dialogDate, dialogDate, isPaid = { _, _ -> paid }, onDismiss = {}, onSave = {},
-                )
+                NewEntryScreen(advanceWorkers, dialogDate, dialogDate, isPaid = { _, _ -> paid }, onBack = {}, onSave = {})
             }
         }
         steps()
         compose.waitForIdle()
-        compose.onNode(isDialog()).captureRoboImage("build/outputs/roborazzi/$name.png")
+        compose.onRoot().captureRoboImage("build/outputs/roborazzi/$name.png")
     }
 
     @Test

@@ -121,7 +121,8 @@ class MoneyEntryTest {
         compose.onNodeWithText("Suresh Yadav").performClick()
         waitFor("Badlo")
         compose.onNodeWithText("Save").assertIsEnabled()
-        compose.onNodeWithText("Save").performClick()
+        compose.onNodeWithText("Save").performScrollTo().performClick()
+        waitFor("Likh liya.")
 
         compose.waitUntil(15_000) { entries().size == 1 }
         val saved = entries().single()
