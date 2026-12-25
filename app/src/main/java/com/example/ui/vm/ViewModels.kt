@@ -427,8 +427,15 @@ class TransactionsViewModel(private val c: AppContainer) : ViewModel() {
 
     fun shiftMonth(months: Long) { _period.value = _period.value.plusMonths(months) }
 
+    val today: StateFlow<LocalDate> = c.dayClock.today
+
+    /** Everyone, so an entry of someone who has left still shows their name. */
     val workers: StateFlow<List<Worker>> =
-        c.workerRepository.activeWorkers.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        c.workerRepository.allWorkers.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    /** A paid month is locked: an entry dated in it changes nobody's pay. */
+    suspend fun isPaid(workerId: Long, date: LocalDate): Boolean =
+        c.db.payrollDao().find(workerId, date.monthValue, date.year)?.status == "paid"
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     val currentTransactions: StateFlow<List<WorkerTransaction>> = _period.flatMapLatest { ym ->
@@ -446,7 +453,9 @@ class TransactionsViewModel(private val c: AppContainer) : ViewModel() {
     fun save(txn: WorkerTransaction, onResult: (String) -> Unit) {
         viewModelScope.launch {
             val err = c.catalogRepository.saveTransaction(txn)
-            onResult(err ?: "Transaction saved. Payroll updates automatically.")
+            // Show the month it went into, or it would seem to vanish.
+            if (err == null) _period.value = YearMonth.from(txn.date)
+            onResult(err ?: "Likh liya.")
         }
     }
 

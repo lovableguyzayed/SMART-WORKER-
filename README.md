@@ -27,12 +27,12 @@ APKs land in `app/build/outputs/apk/`.
   Without them, `assembleRelease` still succeeds using debug signing.
 
 - **Published APKs:** built by the *Release APKs* workflow. The original key is
-  public (it was committed here), so releases also carry a second, secret key:
-  `signing/lineage.bin` is the old key vouching for it. Android 9+ updates in place
-  and from then on accepts only the new key; Android 8 keeps checking the old one.
-  The workflow needs the `NEW_SIGNING_KEYSTORE_BASE64` and `NEW_SIGNING_PASSWORD`
-  secrets and stops without them. Do not delete `signing/lineage.bin` or lose the
-  new key: phones would refuse every later update.
+  public (it was committed here). To move to the new, secret key: add the
+  `NEW_SIGNING_KEYSTORE_BASE64` and `NEW_SIGNING_PASSWORD` secrets, then rename
+  `signing/lineage.pending` (the old key vouching for the new one) to
+  `signing/lineage.bin`. Android 9+ then updates in place and accepts only the new
+  key; Android 8 keeps checking the old one. After the first such release, never
+  delete `lineage.bin` or lose the new key: phones would refuse every later update.
 
 ## First launch
 

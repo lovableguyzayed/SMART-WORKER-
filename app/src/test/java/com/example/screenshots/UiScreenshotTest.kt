@@ -82,6 +82,12 @@ import com.example.screens.BackupContent
 import com.example.screens.NewPasswordScreen
 import com.example.screens.SetupScreen
 import java.io.File
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import com.example.screens.AddTransactionDialog
 
 /**
  * Renders the real composables to PNG so the redesign can be reviewed without a
@@ -513,6 +519,33 @@ class UiScreenshotTest {
                 payRow(3, "Imran Shaikh", "CA014", 6200.0, "pending").let { it.copy(worker = it.worker.copy(status = "inactive")) },
             ).forEach { WorkerPayRow(row = it, isAdmin = true, onOpen = {}, onTogglePaid = {}) }
         }
+    }
+
+    private val advanceWorkers =
+        listOf(worker(1, "Suresh Patil", "MA001"), worker(2, "Suresh Yadav", "HE004"), worker(3, "Anita Deshmukh", "MA002"))
+
+    private fun advanceShot(name: String, paid: Boolean, steps: () -> Unit) {
+        compose.setContent {
+            SmartWorkerTheme {
+                AddTransactionDialog(
+                    advanceWorkers, dialogDate, dialogDate, isPaid = { _, _ -> paid }, onDismiss = {}, onSave = {},
+                )
+            }
+        }
+        steps()
+        compose.waitForIdle()
+        compose.onNode(isDialog()).captureRoboImage("build/outputs/roborazzi/$name.png")
+    }
+
+    @Test
+    fun advanceSearch() = advanceShot("22-advance-khoj", paid = false) {
+        compose.onNode(hasText("Kis worker ka? Naam ya ID likho") and hasSetTextAction()).performTextInput("suresh")
+    }
+
+    @Test
+    fun advanceChosen() = advanceShot("23-advance-paid-mahina", paid = true) {
+        compose.onNodeWithText("Suresh Yadav").performClick()
+        compose.onNode(hasText("Rakam (₹)") and hasSetTextAction()).performTextInput("2000")
     }
 
     @Test

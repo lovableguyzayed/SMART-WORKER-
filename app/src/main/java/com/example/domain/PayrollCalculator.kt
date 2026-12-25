@@ -322,6 +322,7 @@ object PayrollCalculator {
 
     data class PaySummary(
         val payType: String,
+        /** Wage for the days worked, without [closureExtraPay]. */
         val basePay: Double,
         val overtimePay: Double,
         /** Monthly workers: salary cut for days marked absent. */
@@ -354,7 +355,7 @@ object PayrollCalculator {
         /** Set when the month was paid at figures that differ from today's calculation. */
         val locked: PaidFigures? = null,
     ) {
-        val grossPay: Double get() = locked?.gross ?: round2(basePay + overtimePay + transactionEarnings)
+        val grossPay: Double get() = locked?.gross ?: round2(basePay + closureExtraPay + overtimePay + transactionEarnings)
         val totalDeductions: Double get() = locked?.deductions ?: round2(deductions + transactionDeductions)
 
         /**
@@ -578,7 +579,6 @@ object PayrollCalculator {
                 }
             }
         }
-        basePay += closureExtraPay
 
         val activeTxns = inputs.transactions.filter {
             it.status == "active" && it.date >= inputs.periodStart && it.date <= inputs.periodEnd
@@ -596,11 +596,12 @@ object PayrollCalculator {
         if (penalty > 0) notes += "Project delay penalty applied."
 
         val deductions = absentDeductions + leaveDeductions + lateDeductions + penalty
-        val estimated = basePay + overtimePay + txnEarnings - deductions - txnDeductions
+        val estimated = basePay + closureExtraPay + overtimePay + txnEarnings - deductions - txnDeductions
 
         return PaySummary(
             payType = worker.payType,
-            basePay = round2(basePay),
+            // So the two lines add up to the paisa, and months already paid keep matching.
+            basePay = round2(round2(basePay + closureExtraPay) - round2(closureExtraPay)),
             overtimePay = round2(overtimePay),
             absentDeductions = round2(absentDeductions),
             leaveDeductions = round2(leaveDeductions),

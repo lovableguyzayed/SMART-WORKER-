@@ -228,7 +228,24 @@ class WorkerFormViewModel(private val c: AppContainer) : ViewModel() {
         f.payType == PayTypes.MONTHLY && (f.monthlySalary.num() ?: 0.0) <= 0 -> "Monthly salary must be greater than zero."
         f.payType == PayTypes.HOURLY && (f.hourlyRate.num() ?: 0.0) <= 0 -> "Hourly rate must be greater than zero."
         f.payType == PayTypes.PROJECT && (f.projectRate.num() ?: 0.0) <= 0 -> "Project rate must be greater than zero."
-        else -> null
+        else -> switchedOnWithoutAmount(f)
+    }
+
+    /** A policy that is on but has no amount would count as ₹0 without anyone noticing. */
+    private fun switchedOnWithoutAmount(f: FormState): String? {
+        val usesShift = f.payType == PayTypes.DAILY || f.payType == PayTypes.MONTHLY
+        fun missing(value: String) = (value.num() ?: 0.0) <= 0
+        return when {
+            usesShift && f.overtimeEnabled && missing(f.overtimeRate) ->
+                "Overtime chalu hai, par OT rate (₹) nahi bhara. Rate bharo ya overtime band karo."
+            usesShift && f.latePolicyEnabled && missing(f.lateDeduction) ->
+                "Late policy chalu hai, par Deduction (₹) nahi bhara. Rakam bharo ya late policy band karo."
+            usesShift && f.latePolicyEnabled && f.startTime.isBlank() ->
+                "Late policy ke liye shift ka time bharo, warna late pakda nahi jayega."
+            f.payType == PayTypes.MONTHLY && f.closureExtraPayEnabled && missing(f.closureExtraPercentage) ->
+                "Closure day extra pay chalu hai, par % nahi bhara. % bharo ya ise band karo."
+            else -> null
+        }
     }
 
     private fun String.num(): Double? = trim().toDoubleOrNull()

@@ -261,4 +261,32 @@ class PayrollCalculatorTest {
         val assignment = ProjectAssignment(id = 1, workerId = 5, projectId = 10, startDate = LocalDate.of(2024, 4, 1))
         assertFalse(PayrollCalculator.closureAppliesToWorker(site, listOf(assignment)))
     }
+
+    // ── No. 40 ─────────────────────────────────────────────────────────────
+
+    @Test
+    fun closureExtra_isItsOwnLine_andTheLinesAddUpToGross() {
+        val worker = monthlyWorker.copy(
+            overtimeEnabled = true, overtimeRate = 33.33, overtimeType = "hour",
+            closureExtraPayEnabled = true, closureCalculationMethod = "daily_percent", closureExtraPercentage = 33.3,
+        )
+        val records = (0 until 5).map {
+            rec(start.plusDays(it.toLong()), "present", LocalTime.of(9, 0), LocalTime.of(18, 0))
+                .copy(workerId = worker.id, overtimeMinutes = 25)
+        }
+        val holi = ClosureDay(id = 1, date = start, reason = "Holi", scope = ClosureScope.COMPANY, allowAttendance = true)
+        val bonus = WorkerTransaction(workerId = worker.id, txnType = "bonus", amount = 100.55, date = start)
+
+        val plain = PayrollCalculator.paySummary(PayInputs(worker, records, start, end, transactions = listOf(bonus)))
+        val pay = PayrollCalculator.paySummary(
+            PayInputs(worker, records, start, end, transactions = listOf(bonus), closures = listOf(holi)),
+        )
+
+        assertTrue(pay.closureExtraPay > 0)
+        assertEquals(plain.basePay, pay.basePay, 0.011)
+        assertEquals(pay.grossPay, pay.basePay + pay.closureExtraPay + pay.overtimePay + pay.transactionEarnings, 0.001)
+        assertEquals(pay.estimatedPay, pay.grossPay - pay.totalDeductions, 0.011)
+        // The extra is still paid, once.
+        assertEquals(plain.estimatedPay + pay.closureExtraPay, pay.estimatedPay, 0.011)
+    }
 }

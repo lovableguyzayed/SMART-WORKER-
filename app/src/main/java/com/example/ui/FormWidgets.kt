@@ -61,6 +61,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.material3.SelectableDates
 
 /** Shared outlined text field used across admin forms. */
 @Composable
@@ -142,13 +143,17 @@ fun SwFormDropdown(
     }
 }
 
-/** Read-only field that opens a Material date picker. Pass null to allow "not set". */
+/**
+ * Read-only field that opens a Material date picker. Pass null to allow "not set".
+ * Days after [latest] cannot be chosen.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SwDateField(
     label: String,
     value: LocalDate?,
     modifier: Modifier = Modifier.fillMaxWidth(),
+    latest: LocalDate? = null,
     onChange: (LocalDate?) -> Unit,
 ) {
     var show by remember { mutableStateOf(false) }
@@ -170,8 +175,11 @@ fun SwDateField(
     )
     if (show) {
         val state = rememberDatePickerState(
-            initialSelectedDateMillis = (value ?: LocalDate.now())
-                .atStartOfDay().toInstant(ZoneOffset.UTC).toEpochMilli(),
+            initialSelectedDateMillis = (value ?: LocalDate.now()).utcMillis(),
+            selectableDates = object : SelectableDates {
+                override fun isSelectableDate(utcTimeMillis: Long) =
+                    latest == null || utcTimeMillis <= latest.utcMillis()
+            },
         )
         DatePickerDialog(
             onDismissRequest = { show = false },
@@ -189,6 +197,8 @@ fun SwDateField(
         ) { DatePicker(state = state) }
     }
 }
+
+private fun LocalDate.utcMillis(): Long = atStartOfDay().toInstant(ZoneOffset.UTC).toEpochMilli()
 
 /** "9:05 AM" everywhere a clock time is shown. */
 internal fun LocalTime.clockText(): String = format(CLOCK_FORMAT)

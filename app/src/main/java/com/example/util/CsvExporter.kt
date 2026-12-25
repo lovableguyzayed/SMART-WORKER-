@@ -29,7 +29,7 @@ object CsvExporter {
         appendLine(
             row(
                 "Worker ID", "Name", "Department", "Pay Type", "Days Marked", "Paid Days",
-                "Overtime Min", "Base Pay", "Overtime Pay", "Bonus/Extras", "Gross Pay",
+                "Overtime Min", "Base Pay", "Closure Extra", "Overtime Pay", "Bonus/Extras", "Gross Pay",
                 "Absent Deduction", "Leave Deduction", "Late Deduction", "Delay Penalty", "Advances/Recoveries",
                 "Total Deductions", "Net Pay", "Status",
             )
@@ -41,7 +41,7 @@ object CsvExporter {
                 row(
                     r.worker.workerCode, r.worker.fullName, r.worker.department, r.worker.payType,
                     r.attendance.totalMarkedDays, r.pay.paidDays, r.pay.overtimeMinutes,
-                    item(r.pay.basePay), item(r.pay.overtimePay), item(r.pay.transactionEarnings), r.pay.grossPay,
+                    item(r.pay.basePay), item(r.pay.closureExtraPay), item(r.pay.overtimePay), item(r.pay.transactionEarnings), r.pay.grossPay,
                     item(r.pay.absentDeductions), item(r.pay.leaveDeductions), item(r.pay.lateDeductions),
                     item(r.pay.delayPenalty), item(r.pay.transactionDeductions), r.pay.totalDeductions, r.pay.estimatedPay, r.status,
                 )

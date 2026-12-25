@@ -19,7 +19,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AccountBalanceWallet
@@ -32,7 +31,6 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -76,6 +74,19 @@ import com.example.ui.theme.White
 import com.example.ui.vm.TransactionsViewModel
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.rememberCoroutineScope
+import com.example.data.model.Worker
+import com.example.ui.SwDateField
+import com.example.ui.SwFormField
+import com.example.ui.theme.Surface3
+import java.time.YearMonth
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -84,12 +95,18 @@ fun TransactionsScreen(vm: TransactionsViewModel, onBack: () -> Unit) {
     val period by vm.period.collectAsStateLifecycle()
     val workers by vm.workers.collectAsStateLifecycle()
     val totals by vm.totals.collectAsStateLifecycle()
+    val today by vm.today.collectAsStateLifecycle()
     var showAdd by remember { mutableStateOf(false) }
+    var toggling by remember { mutableStateOf<WorkerTransaction?>(null) }
+    val names = remember(workers) { workers.associate { it.id to it.fullName } }
+    val snackbar = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
     val fmt = DateTimeFormatter.ofPattern("MMMM yyyy")
     val dateFmt = DateTimeFormatter.ofPattern("dd MMM")
 
     Scaffold(
         containerColor = Ink,
+        snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             com.example.ui.SwTopBar(
                 title = "Transactions",
@@ -140,10 +157,9 @@ fun TransactionsScreen(vm: TransactionsViewModel, onBack: () -> Unit) {
                     "Record advances, loans, bonuses and deductions for ${period.format(fmt)}.",
                 )
             } else {
-                val workerName = workers.associate { it.id to it.fullName }
                 LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(txns, key = { it.id }) { txn ->
-                        TxnRow(txn, workerName[txn.workerId] ?: "Worker #${txn.workerId}", dateFmt, onToggle = { vm.toggle(txn.id) })
+                        TxnRow(txn, names[txn.workerId] ?: "Worker #${txn.workerId}", dateFmt, onToggle = { toggling = txn })
                     }
                     item { Spacer(Modifier.height(64.dp)) }
                 }
@@ -153,16 +169,80 @@ fun TransactionsScreen(vm: TransactionsViewModel, onBack: () -> Unit) {
 
     if (showAdd) {
         AddTransactionDialog(
-            workers = workers.map { it.id to it.fullName },
+            workers = workers.filter { it.status == "active" },
+            // On an older month the day is not known, so it has to be chosen.
+            initialDate = today.takeIf { YearMonth.from(it) == period },
+            today = today,
+            isPaid = vm::isPaid,
             onDismiss = { showAdd = false },
-            onSave = { workerId, type, amount ->
-                vm.save(
-                    WorkerTransaction(workerId = workerId, txnType = type, amount = amount, date = LocalDate.now()),
-                ) {}
+            onSave = { txn ->
                 showAdd = false
+                val saved = "${names[txn.workerId]}: ${TxnTypes.LABELS[txn.txnType]} ₹${"%,.0f".format(txn.amount)}, " +
+                    txn.date.format(FULL_DATE)
+                vm.save(txn) { result -> scope.launch { snackbar.showSnackbar("$result $saved") } }
             },
         )
     }
+
+    toggling?.let { txn ->
+        ToggleTransactionDialog(
+            txn = txn,
+            name = names[txn.workerId] ?: "Worker #${txn.workerId}",
+            isPaid = vm::isPaid,
+            onDismiss = { toggling = null },
+            onConfirm = { toggling = null; vm.toggle(txn.id) },
+        )
+    }
+}
+
+private val FULL_DATE = DateTimeFormatter.ofPattern("dd MMM yyyy")
+
+/** Whether [workerId]'s month around [date] is already paid; false until known. */
+@Composable
+private fun paidMonth(workerId: Long?, date: LocalDate?, isPaid: suspend (Long, LocalDate) -> Boolean): Boolean {
+    val paid by produceState(false, workerId, date) {
+        value = false
+        if (workerId != null && date != null) value = isPaid(workerId, date)
+    }
+    return paid
+}
+
+/** Cancelling changes someone's pay, so one stray tap must not do it. */
+@Composable
+internal fun ToggleTransactionDialog(
+    txn: WorkerTransaction,
+    name: String,
+    isPaid: suspend (Long, LocalDate) -> Boolean,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    val active = txn.status == "active"
+    val paid = paidMonth(txn.workerId, txn.date, isPaid)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (active) "Entry cancel karein?" else "Entry wapas chalu karein?") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "$name\n${TxnTypes.LABELS[txn.txnType] ?: txn.txnType} ₹${"%,.0f".format(txn.amount)}, ${txn.date.format(FULL_DATE)}",
+                    color = OnDark, fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    when {
+                        paid -> "Is mahine ki salary paid ho chuki hai, isliye di hui salary nahi badlegi."
+                        active -> "Ye rakam salary ke hisaab se hat jayegi."
+                        else -> "Ye rakam salary ke hisaab mein phir jud jayegi."
+                    },
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onConfirm) {
+                Text(if (active) "Haan, cancel karo" else "Haan, chalu karo", color = if (active) Coral else Flame)
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Rehne do") } },
+    )
 }
 
 @Composable
@@ -211,47 +291,101 @@ private fun TxnRow(txn: WorkerTransaction, name: String, dateFmt: DateTimeFormat
 }
 
 @Composable
-private fun AddTransactionDialog(
-    workers: List<Pair<Long, String>>,
+internal fun AddTransactionDialog(
+    workers: List<Worker>,
+    initialDate: LocalDate?,
+    today: LocalDate,
+    isPaid: suspend (Long, LocalDate) -> Boolean,
     onDismiss: () -> Unit,
-    onSave: (Long, String, Double) -> Unit,
+    onSave: (WorkerTransaction) -> Unit,
 ) {
-    var selectedWorker by remember { mutableStateOf(workers.firstOrNull()?.first) }
-    var selectedType by remember { mutableStateOf("advance") }
+    var worker by remember { mutableStateOf<Worker?>(null) }
+    var type by remember { mutableStateOf("advance") }
     var amount by remember { mutableStateOf("") }
-    val types = TxnTypes.EARNINGS + TxnTypes.DEDUCTIONS
+    var date by remember { mutableStateOf(initialDate) }
+    val rupees = amount.toDoubleOrNull() ?: 0.0
+    val paid = paidMonth(worker?.id, date, isPaid)
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("New Transaction", fontWeight = FontWeight.SemiBold) },
+        title = { Text("Nayi entry", fontWeight = FontWeight.SemiBold) },
         text = {
-            Column {
-                Text("Worker", fontSize = 12.sp, color = TextSecondary)
-                Spacer(Modifier.height(6.dp))
-                ChipsFlow(workers.map { it.second }, workers.map { it.first }, selectedWorker) { selectedWorker = it }
-                Spacer(Modifier.height(12.dp))
-                Text("Type", fontSize = 12.sp, color = TextSecondary)
-                Spacer(Modifier.height(6.dp))
-                ChipsFlow(types.map { TxnTypes.LABELS[it] ?: it }, types, selectedType) { selectedType = it }
-                Spacer(Modifier.height(12.dp))
-                OutlinedTextField(
-                    value = amount,
-                    onValueChange = { if (it.all { c -> c.isDigit() || c == '.' }) amount = it },
-                    label = { Text("Amount (₹)") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.fillMaxWidth(),
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                WorkerPicker(workers, worker) { worker = it }
+                ChipsFlow(
+                    (TxnTypes.DEDUCTIONS + TxnTypes.EARNINGS).map { TxnTypes.LABELS[it] ?: it },
+                    TxnTypes.DEDUCTIONS + TxnTypes.EARNINGS, type,
+                ) { type = it }
+                Text(
+                    if (TxnTypes.isEarning(type)) "Salary mein judega" else "Salary se katega",
+                    fontSize = 12.sp, color = if (TxnTypes.isEarning(type)) Lime else Coral,
                 )
+                SwFormField("Rakam (₹)", amount, keyboardType = KeyboardType.Decimal) { v ->
+                    if (v.all { it.isDigit() || it == '.' }) amount = v
+                }
+                SwDateField("Tareekh", date, latest = today) { date = it }
+                if (date == null) Text("Tareekh chuno.", fontSize = 12.sp, color = Coral)
+                if (paid) {
+                    Text(
+                        "Is mahine ki salary paid ho chuki hai. Ye rakam us salary mein nahi judegi. " +
+                            "Doosre mahine mein chahiye to tareekh badlo.",
+                        fontSize = 13.sp, color = Coral,
+                    )
+                }
             }
         },
         confirmButton = {
             TextButton(
-                enabled = selectedWorker != null && (amount.toDoubleOrNull() ?: 0.0) > 0,
-                onClick = { onSave(selectedWorker!!, selectedType, amount.toDouble()) },
-            ) { Text("Save") }
+                enabled = worker != null && rupees > 0 && date != null,
+                onClick = {
+                    onSave(WorkerTransaction(workerId = worker!!.id, txnType = type, amount = rupees, date = date!!))
+                },
+            ) { Text(if (paid) "Phir bhi save karo" else "Save") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
+}
+
+/** Search by name, ID or phone. Nobody is chosen until someone is tapped. */
+@Composable
+private fun WorkerPicker(workers: List<Worker>, selected: Worker?, onSelect: (Worker?) -> Unit) {
+    if (selected != null) {
+        SwCard(Modifier.fillMaxWidth(), container = Surface3) {
+            Row(Modifier.fillMaxWidth().padding(start = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                WorkerLine(selected, Modifier.weight(1f))
+                TextButton(onClick = { onSelect(null) }) { Text("Badlo") }
+            }
+        }
+        return
+    }
+    var search by remember { mutableStateOf("") }
+    val q = search.trim()
+    val found = workers.filter {
+        it.fullName.contains(q, ignoreCase = true) || it.workerCode.contains(q, ignoreCase = true) || it.phone.contains(q)
+    }.sortedBy { it.fullName.lowercase() }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        SwFormField("Kis worker ka? Naam ya ID likho", search) { search = it }
+        if (found.isEmpty()) {
+            Text("Koi worker nahi mila.", fontSize = 13.sp, color = OnDarkMuted, modifier = Modifier.padding(8.dp))
+        }
+        LazyColumn(Modifier.fillMaxWidth().heightIn(max = 210.dp)) {
+            items(found, key = { it.id }) { w ->
+                WorkerLine(w, Modifier.fillMaxWidth().clickable { onSelect(w) }.padding(horizontal = 14.dp))
+            }
+        }
+    }
+}
+
+/** The ID and work tell two people with the same name apart. */
+@Composable
+private fun WorkerLine(w: Worker, modifier: Modifier) {
+    Column(modifier.heightIn(min = 52.dp).padding(vertical = 6.dp), verticalArrangement = Arrangement.Center) {
+        Text(w.fullName, style = SwType.Title.copy(fontSize = 14.5.sp), color = OnDark, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(
+            "${w.workerCode}  ·  ${w.position}", style = SwType.Caption, color = OnDarkMuted,
+            maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
+    }
 }
 
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
