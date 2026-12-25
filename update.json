@@ -1,8 +1,8 @@
 {
-  "latestVersionCode": 20300,
-  "latestVersionName": "2.3.0",
-  "apkUrl": "https://github.com/lovableguyzayed/SMART-WORKER-/releases/download/apk-build-21/SmartWorker-release.apk",
-  "releaseNotes": "• Backup: poora data ek file mein save karo aur wapas lao (More → Backup)\n• Apna password: update ke baad naya password rakhna hoga. Jo recovery code dikhe, use kaagaz par likh lo\n• Haziri: galat entry theek karo ya hatao, aur bhoola hua \"Gaya\" time baad mein bharo\n• Payroll: hisaab ki galtiyan theek hui, isliye kuch salary pehle se alag dikh sakti hai. Paid mahine ab apne aap nahi badalte\n• Supervisor ko ab salary nahi dikhti, sirf apni site ke worker\n• Demo worker ek button se hatao\n• Aapka data waisa hi rahega. Purane app ke upar hi install karo, app mat hatao",
+  "latestVersionCode": 20301,
+  "latestVersionName": "2.3.1",
+  "apkUrl": "https://github.com/lovableguyzayed/SMART-WORKER-/releases/download/apk-build-24/SmartWorker-release.apk",
+  "releaseNotes": "• Advance: worker ko naam, ID ya phone se khojo. Naam ab khud se nahi chuna jata, aur tareekh saaf dikhti hai\n• Paid mahine mein entry dalne par app pehle batata hai\n• Entry cancel karne se pehle app poochta hai\n• Overtime ya late policy ka ₹ khali ho to save nahi hoga. Jinka rate khali hai, unhe ek baar kholkar bhar do\n• Payslip mein closure day ka extra paisa ab ek hi jagah dikhta hai\n• Aapka data waisa hi rahega. Purane app ke upar hi install karo, app mat hatao",
   "forceUpdate": false,
   "minSupportedVersionCode": 1
 }
